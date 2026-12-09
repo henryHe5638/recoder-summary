@@ -1,11 +1,7 @@
-<!--
-  主页：分组侧栏、上传（多选 + 拖拽 + 逐文件进度）、
-   * 排序 / 模糊搜索（标题字符高亮 + 内容命中片段）、录音列表与处理进度轮询。
--->
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, fmtSize, fmtDuration, fmtTime } from '../api'
+import { api, fmtSize, fmtDuration, fmtTime, getToken } from '../api'
 import { enqueueFiles, setOnUploadDone } from '../uploads'
 
 interface Group { id: string; name: string; count: number }
@@ -17,17 +13,20 @@ interface Rec {
   snippet?: string | null
 }
 
+const ACTIVE_GROUP_KEY = 'activeGroup'
+const SCROLL_KEY = 'homeScrollY'
+
 const router = useRouter()
 const groups = ref<Group[]>([])
 const recordings = ref<Rec[]>([])
-const activeGroup = ref('all')
+const activeGroup = ref(localStorage.getItem(ACTIVE_GROUP_KEY) || 'all')
 const sort = ref(localStorage.getItem('sort') || 'time')
 const order = ref(localStorage.getItem('order') || 'desc')
 const keyword = ref('')
+const dragging = ref(false)   // 拖拽悬停提示
 const newGroupName = ref('')
 const error = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
-const dragOver = ref(false)
 
 const STATUS_TEXT: Record<string, string> = {
   pending: '排队中', transcoding: '转码中', transcribing: '转写中',
@@ -38,6 +37,15 @@ let timer: number | undefined
 
 async function loadGroups() {
   groups.value = (await api.get('/groups')).groups
+  // 记住的分组可能已被删除，回退到“全部”
+  if (
+    activeGroup.value !== 'all' &&
+    activeGroup.value !== 'none' &&
+    !groups.value.some((g) => g.id === activeGroup.value)
+  ) {
+    setActiveGroup('all')
+    loadRecordings()
+  }
 }
 
 async function loadRecordings() {
@@ -45,9 +53,19 @@ async function loadRecordings() {
   recordings.value = (await api.get(`/recordings?${params}`)).recordings
 }
 
-function refresh() { loadGroups(); loadRecordings() }
+async function refresh() { await Promise.all([loadGroups(), loadRecordings()]) }
 
-function selectGroup(id: string) { activeGroup.value = id; loadRecordings() }
+function setActiveGroup(id: string) {
+  activeGroup.value = id
+  localStorage.setItem(ACTIVE_GROUP_KEY, id)
+}
+
+function selectGroup(id: string) { setActiveGroup(id); loadRecordings() }
+
+function groupName(id: string | null): string {
+  if (!id) return ''
+  return groups.value.find((g) => g.id === id)?.name || ''
+}
 
 function changeSort() {
   localStorage.setItem('sort', sort.value)
@@ -55,38 +73,26 @@ function changeSort() {
   loadRecordings()
 }
 
+// 当前分组（all/none 视为不分组）
+function currentGroupId(): string | null {
+  return activeGroup.value === 'all' || activeGroup.value === 'none' ? null : activeGroup.value
+}
+
+// 选择文件上传：交给全局上传管理器（分片续传、并行、进度面板在右下角）
 function pickFiles(e: Event) {
   const input = e.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
-  enqueueFiles(files, currentGroupId())
-}
-
-function currentGroupId() {
-  return activeGroup.value === 'all' || activeGroup.value === 'none' ? null : activeGroup.value
+  if (files.length) enqueueFiles(files, currentGroupId())
 }
 
 // 拖拽上传
-let dragDepth = 0
-function onDragEnter(e: DragEvent) {
-  if (!e.dataTransfer?.types.includes('Files')) return
-  e.preventDefault()
-  dragDepth++
-  dragOver.value = true
-}
-function onDragOver(e: DragEvent) {
-  if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
-}
-function onDragLeave(e: DragEvent) {
-  if (!e.dataTransfer?.types.includes('Files')) return
-  dragDepth = Math.max(0, dragDepth - 1)
-  if (dragDepth === 0) dragOver.value = false
-}
+function onDragOver(e: DragEvent) { e.preventDefault(); dragging.value = true }
+function onDragLeave() { dragging.value = false }
 function onDrop(e: DragEvent) {
   e.preventDefault()
-  dragDepth = 0
-  dragOver.value = false
-  const files = Array.from(e.dataTransfer?.files || []).filter((f) => !f.type || /^(video|audio)\//.test(f.type) || /\.(m4a|mp3|wav|flac|aac|ogg|mp4|mov|mkv|avi|webm|flv|wmv|m4v|ts)$/i.test(f.name))
+  dragging.value = false
+  const files = Array.from(e.dataTransfer?.files || [])
   if (files.length) enqueueFiles(files, currentGroupId())
 }
 
@@ -101,7 +107,7 @@ async function addGroup() {
 async function removeGroup(g: Group) {
   if (!confirm(`删除分组「${g.name}」？组内录音会移到未分组。`)) return
   await api.del(`/groups/${g.id}`)
-  if (activeGroup.value === g.id) activeGroup.value = 'all'
+  if (activeGroup.value === g.id) setActiveGroup('all')
   refresh()
 }
 
@@ -157,20 +163,40 @@ function highlightSnippet(snippet: string): string {
   return safe.split(esc(q)).join(`<mark>${esc(q)}</mark>`)
 }
 
-onMounted(() => {
-  refresh()
-  setOnUploadDone(() => refresh())  // 上传完成后刷新列表
+// 记录列表滚动位置，返回主页时恢复
+let scrollTimer: number | undefined
+function saveScroll() {
+  sessionStorage.setItem(SCROLL_KEY, String(window.scrollY))
+}
+function onScroll() {
+  clearTimeout(scrollTimer)
+  scrollTimer = window.setTimeout(saveScroll, 120)
+}
+
+onMounted(async () => {
+  setOnUploadDone(() => refresh())  // 上传完成自动刷新列表
+  await refresh()
+  const savedScroll = Number(sessionStorage.getItem(SCROLL_KEY) || 0)
+  if (savedScroll > 0) {
+    await nextTick()
+    window.scrollTo(0, savedScroll)
+  }
+  window.addEventListener('scroll', onScroll, { passive: true })
   // 有任务在处理时轮询进度
   timer = window.setInterval(() => { if (processing.value) loadRecordings() }, 2000)
 })
-onUnmounted(() => { clearInterval(timer); setOnUploadDone(null) })
+onUnmounted(() => {
+  setOnUploadDone(null)
+  clearInterval(timer)
+  clearTimeout(scrollTimer)
+  window.removeEventListener('scroll', onScroll)
+  saveScroll()
+})
 </script>
 
 <template>
-  <div class="page"
-       :class="{ 'drag-over': dragOver }"
-       @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
-    <div v-if="dragOver" class="drop-mask">松开以上传到{{ activeGroup === 'all' || activeGroup === 'none' ? '未分组' : '当前分组' }}</div>
+  <div class="page" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
+    <div v-if="dragging" class="drop-mask">松开即上传（按当前分组归类）</div>
     <div class="home">
       <aside class="sidebar card">
         <div class="sidebar-head">
@@ -205,7 +231,6 @@ onUnmounted(() => { clearInterval(timer); setOnUploadDone(null) })
         <div class="toolbar">
           <input ref="fileInput" type="file" multiple accept="video/*,audio/*,.m4a,.mp3,.wav,.flac,.aac,.ogg" style="display: none" @change="pickFiles" />
           <button @click="fileInput?.click()">＋ 上传音视频</button>
-          <span class="muted" style="font-size: 12px">可拖拽文件到本页面上传</span>
           <div class="toolbar-spacer"></div>
           <div class="toolbar-filters">
             <input v-model="keyword" class="search" placeholder="模糊搜索（标题/逐字稿/总结）" />
@@ -241,10 +266,10 @@ onUnmounted(() => { clearInterval(timer); setOnUploadDone(null) })
             <div class="rec-main">
               <div class="rec-title" :title="r.title">
                 <template v-for="(p, i) in highlightTitle(r.title)" :key="i"><span :class="{ hl: p.hit }">{{ p.text }}</span></template>
-                <span v-if="r.match_in === 'content'" class="badge" style="margin-left: 6px">内容命中</span>
               </div>
               <div v-if="r.snippet" class="rec-snippet" v-html="highlightSnippet(r.snippet)"></div>
               <div class="rec-meta">
+                <span v-if="r.match_in === 'content'" class="badge">内容命中</span>
                 <span>{{ fmtTime(r.file_time || r.created_at) }}</span>
                 <span>{{ fmtSize(r.size) }}</span>
                 <span>{{ fmtDuration(r.duration) }}</span>
@@ -255,6 +280,9 @@ onUnmounted(() => { clearInterval(timer); setOnUploadDone(null) })
               </div>
             </div>
             <div class="rec-actions">
+              <span v-if="groupName(r.group_id)" class="badge tag" :title="groupName(r.group_id)">
+                {{ groupName(r.group_id) }}
+              </span>
               <span class="badge" :class="{ ok: r.status === 'done', err: r.status === 'error' }">
                 {{ STATUS_TEXT[r.status] || r.status }}<template v-if="!['done','error'].includes(r.status)"> {{ r.progress }}%</template>
               </span>
