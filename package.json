@@ -1,0 +1,16 @@
+{
+  "name": "recoder-summary",
+  "private": true,
+  "version": "0.1.0",
+  "description": "音视频上传 → m4a 转码 → 逐字稿 → AI 总结",
+  "scripts": {
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w server && npm run build -w web",
+    "start": "node server/dist/index.js"
+  },
+  "workspaces": [
+    "server",
+    "web"
+  ]
+}

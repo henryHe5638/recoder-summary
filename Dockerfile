@@ -1,0 +1,35 @@
+# ---------- 前端构建 ----------
+FROM node:22-bookworm-slim AS web-builder
+WORKDIR /app
+COPY package.json ./
+COPY web/package.json web/
+COPY server/package.json server/
+RUN npm install --workspace web
+COPY web/ web/
+RUN npm run build -w web
+
+# ---------- 后端依赖与编译（含 better-sqlite3 原生模块） ----------
+FROM node:22-bookworm AS server-builder
+WORKDIR /app
+COPY package.json ./
+COPY web/package.json web/
+COPY server/package.json server/
+RUN npm install --workspace server
+COPY server/ server/
+RUN npm run build -w server
+
+# ---------- 运行时 ----------
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=8080 \
+    DATA_DIR=/data \
+    WEB_DIST=/app/web/dist
+COPY --from=server-builder /app/node_modules ./node_modules
+COPY --from=server-builder /app/server/dist ./server/dist
+COPY --from=server-builder /app/server/package.json ./server/package.json
+COPY --from=web-builder /app/web/dist ./web/dist
+VOLUME /data
+EXPOSE 8080
+CMD ["node", "server/dist/index.js"]

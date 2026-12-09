@@ -1,0 +1,138 @@
+/**
+ * 云端模型调用（OpenAI 兼容接口）。
+ * // transcribeFile：转写，verbose_json + 三级兜底（句级 → 词级聚合 → 纯文本分段）；
+ * // generateTitle：根据逐字稿生成简短标题（失败不阻塞主流程）；
+ * // summarizeText：长文按标点分段后 map-reduce 总结，输出 Markdown。
+ */
+import fs from 'node:fs'
+import OpenAI from 'openai'
+
+export interface UserSettings {
+  asr_provider: string // 'openai' | 'aliyun'
+  asr_base_url: string
+  asr_api_key: string
+  asr_model: string
+  llm_base_url: string
+  llm_api_key: string
+  llm_model: string
+}
+
+export interface Segment {
+  start: number | null
+  end: number | null
+  text: string
+  speaker?: number | null
+}
+
+export interface TranscriptResult {
+  text: string
+  segments: Segment[]
+}
+
+/** 调用 OpenAI 兼容的 /audio/transcriptions 接口，返回带时间戳的分段 */
+export async function transcribeFile(settings: UserSettings, filePath: string): Promise<TranscriptResult> {
+  if (!settings.asr_api_key) throw new Error('未配置语音识别 API Key（请联系管理员在设置页填写）')
+  const client = new OpenAI({ baseURL: settings.asr_base_url, apiKey: settings.asr_api_key })
+  const resp = await client.audio.transcriptions.create({
+    file: fs.createReadStream(filePath),
+    model: settings.asr_model,
+    response_format: 'verbose_json',
+    // 同时请求词级时间戳：不少兼容服务不返回 segments，但会返回 words
+    timestamp_granularities: ['segment', 'word'],
+  } as any)
+  const anyResp = resp as any
+  const text: string = anyResp.text || ''
+  let segments: Segment[] = (anyResp.segments || []).map((s: any) => ({
+    start: s.start ?? null,
+    end: s.end ?? null,
+    text: (s.text || '').trim(),
+  })).filter((s: Segment) => s.text)
+
+  // 兜底 1：没有 segments 但有词级时间戳 → 按标点/间隔聚合成句
+  if (!segments.length && Array.isArray(anyResp.words) && anyResp.words.length) {
+    const words = anyResp.words as { word: string; start: number; end: number }[]
+    let cur: Segment = { start: words[0].start, end: words[0].end, text: '' }
+    for (const w of words) {
+      cur.text += w.word
+      cur.end = w.end
+      if (/[。！？!?\n]$/.test(cur.text) || (w.end - (cur.start ?? 0)) > 30) {
+        segments.push({ ...cur, text: cur.text.trim() })
+        cur = { start: w.end, end: w.end, text: '' }
+      }
+    }
+    if (cur.text.trim()) segments.push({ ...cur, text: cur.text.trim() })
+  }
+
+  // 兜底 2：完全没有时间戳 → 按标点切成纯文本段（前端展示但不支持点击跳转）
+  if (!segments.length && text) {
+    segments = text.split(/(?<=[。！？!?\n])/).map((s) => s.trim()).filter(Boolean)
+      .map((s) => ({ start: null, end: null, text: s }))
+  }
+
+  return { text: text || segments.map((s) => s.text).join(''), segments }
+}
+
+/** 根据逐字稿生成简短标题 */
+export async function generateTitle(settings: UserSettings, transcript: string): Promise<string | null> {
+  if (!settings.llm_api_key) return null
+  try {
+    const client = new OpenAI({ baseURL: settings.llm_base_url, apiKey: settings.llm_api_key })
+    const resp = await client.chat.completions.create({
+      model: settings.llm_model,
+      messages: [{
+        role: 'user',
+        content: `根据以下录音逐字稿的开头部分，生成一个简短的中文标题（不超过 20 个字，只输出标题本身，不要引号和标点结尾）：\n\n${transcript.slice(0, 2000)}`,
+      }],
+    })
+    const title = (resp.choices[0]?.message?.content || '').trim().replace(/[\n"「」『』《》]/g, '').slice(0, 50)
+    return title || null
+  } catch {
+    return null // 标题生成失败不阻塞主流程
+  }
+}
+
+const CHUNK_CHARS = 6000
+
+function splitText(text: string): string[] {
+  if (text.length <= CHUNK_CHARS) return [text]
+  const chunks: string[] = []
+  let rest = text
+  while (rest.length > CHUNK_CHARS) {
+    let cut = rest.lastIndexOf('。', CHUNK_CHARS)
+    if (cut < CHUNK_CHARS / 2) cut = rest.lastIndexOf('\n', CHUNK_CHARS)
+    if (cut < CHUNK_CHARS / 2) cut = CHUNK_CHARS
+    chunks.push(rest.slice(0, cut + 1))
+    rest = rest.slice(cut + 1)
+  }
+  if (rest.trim()) chunks.push(rest)
+  return chunks
+}
+
+/** 调用 OpenAI 兼容的 chat completions 进行总结；长文分段 map-reduce */
+export async function summarizeText(settings: UserSettings, transcript: string, onProgress?: (done: number, total: number) => void): Promise<string> {
+  if (!settings.llm_api_key) throw new Error('未配置大模型 API Key（请在设置页填写）')
+  const client = new OpenAI({ baseURL: settings.llm_base_url, apiKey: settings.llm_api_key })
+  const chunks = splitText(transcript)
+  const partials: string[] = []
+  for (let i = 0; i < chunks.length; i++) {
+    const prompt = chunks.length > 1
+      ? `以下是一段录音逐字稿的第 ${i + 1}/${chunks.length} 部分，请用中文提炼这部分的要点，使用 Markdown 格式：\n\n${chunks[i]}`
+      : `以下是一段录音的逐字稿，请用中文做一份结构化总结，使用 Markdown 格式（含标题、分节、列表：主题、要点、结论/待办）：\n\n${chunks[i]}`
+    const resp = await client.chat.completions.create({
+      model: settings.llm_model,
+      messages: [{ role: 'user', content: prompt }],
+    })
+    partials.push(resp.choices[0]?.message?.content || '')
+    onProgress?.(i + 1, chunks.length + (chunks.length > 1 ? 1 : 0))
+  }
+  if (chunks.length === 1) return partials[0]
+  const resp = await client.chat.completions.create({
+    model: settings.llm_model,
+    messages: [{
+      role: 'user',
+      content: `以下是一段录音各部分的要点，请整合成一份完整的中文总结（主题、要点、结论/待办）：\n\n${partials.join('\n\n---\n\n')}`,
+    }],
+  })
+  onProgress?.(chunks.length + 1, chunks.length + 1)
+  return resp.choices[0]?.message?.content || partials.join('\n\n')
+}

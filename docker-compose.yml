@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      # 生产环境务必修改
+      JWT_SECRET: ${JWT_SECRET:-please-change-me}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      # 任务并发数（转码/转写），默认 1
+      JOB_CONCURRENCY: ${JOB_CONCURRENCY:-1}
+    volumes:
+      - recoder-data:/data
+    restart: unless-stopped
+
+volumes:
+  recoder-data:
