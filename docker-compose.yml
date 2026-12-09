@@ -2,7 +2,8 @@ services:
   app:
     build: .
     ports:
-      - "8080:8080"
+      # 宿主机端口可用 HOST_PORT 环境变量覆盖
+      - "${HOST_PORT:-8080}:8080"
     environment:
       # 生产环境务必修改
       JWT_SECRET: ${JWT_SECRET:-please-change-me}
@@ -11,8 +12,6 @@ services:
       # 任务并发数（转码/转写），默认 1
       JOB_CONCURRENCY: ${JOB_CONCURRENCY:-1}
     volumes:
-      - recoder-data:/data
+      # 数据直接落在部署目录的 ./data 下，便于备份与迁移
+      - ./data:/data
     restart: unless-stopped
-
-volumes:
-  recoder-data:
