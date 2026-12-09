@@ -93,19 +93,31 @@ export async function generateTitle(settings: UserSettings, transcript: string):
 
 /**
  * 结合补充附件重新生成总结：把附件文本与逐字稿/原总结一起交给 LLM，
+ * 图片附件以 base64 data URL 形式走多模态输入（需模型支持视觉能力），
  * 输出更新后的 Markdown 总结（附件信息标注「附件补充」来源）。
  */
+export interface SummaryAttachment {
+  name: string
+  text?: string | null
+  image?: { mime: string; base64: string } | null
+}
+
 export async function resummarizeWithAttachments(
   settings: UserSettings,
   transcript: string,
   prevSummary: string,
-  attachments: { name: string; text: string }[],
+  attachments: SummaryAttachment[],
 ): Promise<string> {
   if (!settings.llm_api_key) throw new Error('未配置大模型 API Key（请联系管理员在设置页填写）')
   const client = new OpenAI({ baseURL: settings.llm_base_url, apiKey: settings.llm_api_key })
-  const attText = attachments
-    .map((a, i) => `【附件${i + 1}：${a.name}】\n${a.text.slice(0, 8000)}`)
+  const texts = attachments.filter((a) => a.text)
+  const images = attachments.filter((a) => a.image)
+  const attText = texts
+    .map((a, i) => `【附件${i + 1}：${a.name}】\n${(a.text || '').slice(0, 8000)}`)
     .join('\n\n')
+  const imageNote = images.length
+    ? `\n\n另附 ${images.length} 张图片附件（${images.map((a) => a.name).join('、')}），请阅读图片内容并纳入总结。`
+    : ''
   const prompt = `请结合以下信息，输出一份更新后的中文总结（Markdown 格式，含主题、要点、结论/待办）。
 
 【原总结】
@@ -114,12 +126,17 @@ ${prevSummary.slice(0, 4000) || '（无）'}
 【录音逐字稿（节选）】
 ${transcript.slice(0, 6000) || '（无）'}
 
-${attText}
+${attText}${imageNote}
 
-要求：将附件中与录音内容相关的新信息整合进总结，来自附件的内容请标注「（附件补充）」；若附件与录音无关，简要说明即可。`
+要求：将附件（含图片）中与录音内容相关的新信息整合进总结，来自附件的内容请标注「（附件补充）」；若附件与录音无关，简要说明即可。`
+  // 多模态消息：文本 + 图片（OpenAI 兼容 vision 格式）
+  const content: any[] = [{ type: 'text', text: prompt }]
+  for (const a of images) {
+    content.push({ type: 'image_url', image_url: { url: `data:${a.image!.mime};base64,${a.image!.base64}` } })
+  }
   const resp = await client.chat.completions.create({
     model: settings.llm_model,
-    messages: [{ role: 'user', content: prompt }],
+    messages: [{ role: 'user', content }],
   })
   return (resp.choices[0]?.message?.content || '').trim() || prevSummary
 }

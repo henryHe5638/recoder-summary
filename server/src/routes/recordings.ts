@@ -256,7 +256,26 @@ function extractAttachmentText(filePath: string): string | null {
   }
 }
 
-// 结合附件重新总结：原总结 + 逐字稿 + 附件文本 → LLM 输出更新后的总结
+// 图片附件走多模态输入；超过 5MB 的图片跳过（base64 后请求体过大）
+const IMAGE_EXTS: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+}
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
+function extractAttachmentImage(filePath: string, filename: string): { mime: string; base64: string } | null {
+  const mime = IMAGE_EXTS[path.extname(filename).toLowerCase()]
+  if (!mime) return null
+  try {
+    const stat = fs.statSync(filePath)
+    if (stat.size > IMAGE_MAX_BYTES) return null
+    return { mime, base64: fs.readFileSync(filePath).toString('base64') }
+  } catch {
+    return null
+  }
+}
+
+// 结合附件重新总结：原总结 + 逐字稿 + 附件文本/图片 → LLM 输出更新后的总结
 recordingsRouter.post('/:id/resummarize', async (req: AuthedRequest, res: Response) => {
   const rec = getOwned(req, res)
   if (!rec) return
@@ -264,9 +283,9 @@ recordingsRouter.post('/:id/resummarize', async (req: AuthedRequest, res: Respon
   if (!settings.llm_api_key) return res.status(400).json({ error: '未配置大模型 API Key（请联系管理员在设置页填写）' })
   const atts = db.prepare('SELECT * FROM attachments WHERE recording_id = ?').all(rec.id) as AttachmentRow[]
   const readable = atts
-    .map((a) => ({ name: a.filename, text: extractAttachmentText(a.path) }))
-    .filter((a): a is { name: string; text: string } => !!a.text)
-  if (!readable.length) return res.status(400).json({ error: '没有可读取文本内容的附件（仅支持文本类附件参与总结）' })
+    .map((a) => ({ name: a.filename, text: extractAttachmentText(a.path), image: extractAttachmentImage(a.path, a.filename) }))
+    .filter((a) => a.text || a.image)
+  if (!readable.length) return res.status(400).json({ error: '没有可用的附件（支持文本类和 5MB 以内的图片附件参与总结）' })
   let transcriptText = ''
   try { transcriptText = JSON.parse(rec.transcript || '{}').text || '' } catch { /* ignore */ }
   try {

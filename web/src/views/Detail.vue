@@ -295,7 +295,7 @@ onUnmounted(() => clearInterval(pollTimer))
             <button
               class="ghost small"
               :disabled="!attachments.length || resummarizing"
-              title="结合附件内容更新 AI 总结（仅文本类附件参与）"
+              title="结合附件内容更新 AI 总结（文本类与图片附件可参与，图片需模型支持视觉能力）"
               @click="resummarize"
             >
               {{ resummarizing ? '总结更新中…' : '结合附件重新总结' }}
@@ -304,7 +304,7 @@ onUnmounted(() => clearInterval(pollTimer))
         </div>
         <p v-if="attError" class="error-text">{{ attError }}</p>
         <p v-if="!attachments.length" class="muted" style="margin: 10px 0 0">
-          暂无附件。可上传补充材料（文本类附件如 txt/md/csv 等可参与重新总结），单个不超过 50MB。
+          暂无附件。可上传补充材料（文本类附件和图片可参与重新总结，图片需模型支持视觉能力、单张不超过 5MB），单个不超过 50MB。
         </p>
         <div v-for="a in attachments" :key="a.id" class="attachment-item">
           <span class="attachment-name" :title="a.filename">📎 {{ a.filename }}</span>
