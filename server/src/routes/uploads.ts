@@ -70,12 +70,16 @@ uploadsRouter.post('/init', (req: AuthedRequest, res: Response) => {
 })
 
 // 上传单个分片（重复上传同 index 直接覆盖，天然支持重试）
-uploadsRouter.put('/:id/chunk', express.raw({ type: '*/*', limit: '8mb' }), (req: AuthedRequest, res: Response) => {
+// type 用函数匹配一切：浏览器对某些扩展名（如 m4a）嗅不出 MIME 时 fetch 不会带 Content-Type，
+// 默认的 '*/*' 匹配会因缺 Content-Type 跳过解析，导致 req.body 变成 {}
+uploadsRouter.put('/:id/chunk', express.raw({ type: () => true, limit: '8mb' }), (req: AuthedRequest, res: Response) => {
   const s = owned(req, res)
   if (!s) return
   const index = Number(req.query.index)
   if (!Number.isInteger(index) || index < 0 || index >= s.totalChunks) return res.status(400).json({ error: '分片序号非法' })
-  fs.writeFileSync(path.join(dirOf(s.id), 'chunks', String(index)), req.body as Buffer)
+  const body = req.body
+  if (!Buffer.isBuffer(body) || body.length === 0) return res.status(400).json({ error: '分片内容为空' })
+  fs.writeFileSync(path.join(dirOf(s.id), 'chunks', String(index)), body)
   res.json({ received: receivedIndexes(s.id) })
 })
 

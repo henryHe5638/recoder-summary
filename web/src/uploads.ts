@@ -99,7 +99,9 @@ function runTask(task: UploadTask) {
       for (let i = 0; i < task.totalChunks; i++) {
         if (task.doneIndexes.has(i)) continue
         const chunk = file.slice(i * task.chunkSize, Math.min((i + 1) * task.chunkSize, task.size))
-        await apiFetch(`/uploads/${uploadId}/chunk?index=${i}`, { method: 'PUT', body: chunk }, ctrl.signal)
+        // 显式指定 MIME：某些扩展名浏览器嗅不出类型，Blob 无类型时 fetch 不带 Content-Type
+        const blob = new Blob([chunk], { type: 'application/octet-stream' })
+        await apiFetch(`/uploads/${uploadId}/chunk?index=${i}`, { method: 'PUT', body: blob }, ctrl.signal)
         task.done++
       }
 
