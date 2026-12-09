@@ -5,7 +5,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, uploadWithProgress, fmtSize, fmtDuration, fmtTime } from '../api'
+import { api, fmtSize, fmtDuration, fmtTime } from '../api'
+import { enqueueFiles, setOnUploadDone } from '../uploads'
 
 interface Group { id: string; name: string; count: number }
 interface Rec {
@@ -27,10 +28,6 @@ const newGroupName = ref('')
 const error = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragOver = ref(false)
-
-interface UploadItem { name: string; percent: number; status: 'uploading' | 'done' | 'error'; error?: string }
-const uploadList = ref<UploadItem[]>([])
-const uploading = computed(() => uploadList.value.some((u) => u.status === 'uploading'))
 
 const STATUS_TEXT: Record<string, string> = {
   pending: '排队中', transcoding: '转码中', transcribing: '转写中',
@@ -62,7 +59,11 @@ function pickFiles(e: Event) {
   const input = e.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
-  uploadFiles(files)
+  enqueueFiles(files, currentGroupId())
+}
+
+function currentGroupId() {
+  return activeGroup.value === 'all' || activeGroup.value === 'none' ? null : activeGroup.value
 }
 
 // 拖拽上传
@@ -86,34 +87,7 @@ function onDrop(e: DragEvent) {
   dragDepth = 0
   dragOver.value = false
   const files = Array.from(e.dataTransfer?.files || []).filter((f) => !f.type || /^(video|audio)\//.test(f.type) || /\.(m4a|mp3|wav|flac|aac|ogg|mp4|mov|mkv|avi|webm|flv|wmv|m4v|ts)$/i.test(f.name))
-  if (files.length) uploadFiles(files)
-}
-
-/** 逐文件上传：每个文件一个请求，各自显示进度 */
-async function uploadFiles(files: File[]) {
-  if (!files.length) return
-  const groupId = activeGroup.value === 'all' || activeGroup.value === 'none' ? null : activeGroup.value
-  for (const f of files) {
-    const item: UploadItem = { name: f.name, percent: 0, status: 'uploading' }
-    uploadList.value.push(item)
-    const form = new FormData()
-    // fileTime 取文件的最后修改时间，保证排序不受上传时间影响
-    form.append('files', f)
-    form.append('meta', JSON.stringify([{ name: f.name, fileTime: f.lastModified || null, groupId }]))
-    try {
-      await uploadWithProgress('/recordings/upload', form, (p) => { item.percent = p })
-      item.percent = 100
-      item.status = 'done'
-    } catch (e: any) {
-      item.status = 'error'
-      item.error = e.message
-    }
-    refresh()
-    // 完成的条目 5 秒后自动消失
-    setTimeout(() => {
-      uploadList.value = uploadList.value.filter((u) => u !== item || u.status === 'uploading')
-    }, 5000)
-  }
+  if (files.length) enqueueFiles(files, currentGroupId())
 }
 
 async function addGroup() {
@@ -185,10 +159,11 @@ function highlightSnippet(snippet: string): string {
 
 onMounted(() => {
   refresh()
+  setOnUploadDone(() => refresh())  // 上传完成后刷新列表
   // 有任务在处理时轮询进度
   timer = window.setInterval(() => { if (processing.value) loadRecordings() }, 2000)
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => { clearInterval(timer); setOnUploadDone(null) })
 </script>
 
 <template>
@@ -288,19 +263,6 @@ onUnmounted(() => clearInterval(timer))
             </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- 逐文件上传进度面板 -->
-    <div v-if="uploadList.length" class="upload-panel">
-      <div v-for="(u, i) in uploadList" :key="i" class="upload-item">
-        <div class="upload-name" :title="u.name">{{ u.name }}</div>
-        <div class="progress-outer" style="flex: 1">
-          <div class="progress-inner" :class="{ err: u.status === 'error' }" :style="{ width: u.percent + '%' }"></div>
-        </div>
-        <span class="upload-status" :class="{ err: u.status === 'error' }" :title="u.error">
-          {{ u.status === 'uploading' ? u.percent + '%' : u.status === 'done' ? '✓' : '失败' }}
-        </span>
       </div>
     </div>
   </div>

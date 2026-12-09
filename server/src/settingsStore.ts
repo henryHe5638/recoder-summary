@@ -32,6 +32,12 @@ export function updateGlobalSettings(patch: Partial<UserSettings>) {
   for (const f of fields) {
     if (patch[f] !== undefined) { updates.push(`${f} = ?`); params.push(String(patch[f])) }
   }
+  // 上传并行数（数字列，单独处理）
+  const uc = (patch as any).upload_concurrency
+  if (uc !== undefined) {
+    updates.push('upload_concurrency = ?')
+    params.push(Math.max(1, Math.min(10, Number(uc) || 2)))
+  }
   if (updates.length) {
     params.push(Date.now(), GLOBAL_ID)
     db.prepare(`UPDATE settings SET ${updates.join(', ')}, updated_at = ? WHERE user_id = ?`).run(...params)

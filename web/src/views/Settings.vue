@@ -11,6 +11,7 @@ const form = ref({
   asr_provider: 'openai',
   asr_base_url: '', asr_api_key: '', asr_model: '',
   llm_base_url: '', llm_api_key: '', llm_model: '',
+  upload_concurrency: 2 as number | string,
 })
 const saved = ref(false)
 const error = ref('')
@@ -178,6 +179,13 @@ async function changePassword() {
             <option v-for="m in llmModels" :key="m" :value="m" />
           </datalist>
           <p v-if="fetchMsg.llm" class="muted" style="margin-top: -6px">{{ fetchMsg.llm }}</p>
+
+          <h3 style="margin-top: 24px">上传</h3>
+          <label class="field">
+            <span>并行上传数（1-10）</span>
+            <input v-model.number="form.upload_concurrency" type="number" min="1" max="10" style="width: 120px" />
+          </label>
+          <p class="muted" style="margin-top: -6px">同时上传的文件数，对全站用户生效。带宽有限时建议保持 2。</p>
         </div>
 
         <div class="save-row">

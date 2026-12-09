@@ -12,6 +12,7 @@ import { recordingsRouter } from './routes/recordings'
 import { groupsRouter } from './routes/groups'
 import { settingsRouter } from './routes/settings'
 import { packageRouter } from './routes/package'
+import { uploadsRouter } from './routes/uploads'
 import { resumeInterrupted } from './jobs'
 
 const app = express()
@@ -25,6 +26,7 @@ app.use('/api/admin', adminRouter)
 app.use('/api/recordings', recordingsRouter)
 app.use('/api/groups', groupsRouter)
 app.use('/api/settings', settingsRouter)
+app.use('/api/uploads', uploadsRouter)
 app.use('/api', packageRouter)
 
 // 生产模式：托管前端构建产物
