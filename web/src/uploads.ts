@@ -53,7 +53,8 @@ function removeDescriptor(uploadId: string) {
 export const recoverable = reactive<Descriptor[]>(readDescriptors())
 
 function apiFetch(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<any> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${getToken() || ''}` }
+  // 注意合并而不是覆盖 headers：调用方可能自带 Content-Type（如 init 接口的 JSON）
+  const headers: Record<string, string> = { Authorization: `Bearer ${getToken() || ''}`, ...(init.headers as Record<string, string> || {}) }
   return fetch(`/api${path}`, { ...init, headers, signal }).then(async (r) => {
     const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null
     if (!r.ok) throw new Error(data?.error || `请求失败 (${r.status})`)
