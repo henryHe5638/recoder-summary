@@ -121,6 +121,31 @@ try { db.exec('ALTER TABLE recordings ADD COLUMN play_path TEXT') } catch { /* �
   }
 }
 
+// 路径前缀迁移：数据从其他机器（如开发机）复制过来时，数据库里的绝对路径带有旧机器的
+// 数据目录前缀（如 /Volumes/.../data），本机 DATA_DIR 不同导致文件找不到。
+// 规则：路径不存在时，截取 recordings/<id>/... 或旧平铺目录（uploads|m4a|play）之后的部分，
+// 重拼到当前 DATA_DIR 下；重拼后文件存在才更新。
+{
+  const fs = require('node:fs')
+  const cols = ['orig_path', 'm4a_path', 'play_path'] as const
+  const relocate = (p: string | null): string | null => {
+    if (!p || fs.existsSync(p)) return p
+    const tail = p.match(/(?:^|\/)(recordings|uploads|m4a|play)\/.+$/)
+    if (!tail) return p
+    const np = path.join(DATA_DIR, tail[0])
+    return fs.existsSync(np) ? np : p
+  }
+  const recs = db.prepare('SELECT id, orig_path, m4a_path, play_path FROM recordings').all() as any[]
+  for (const r of recs) {
+    const fixed = cols.map((c) => relocate(r[c]))
+    if (fixed.some((f, i) => f !== r[cols[i]])) {
+      db.prepare('UPDATE recordings SET orig_path = ?, m4a_path = ?, play_path = ? WHERE id = ?')
+        .run(fixed[0], fixed[1], fixed[2], r.id)
+      console.log(`[migrate] 录音 ${r.id} 路径前缀已重写`)
+    }
+  }
+}
+
 export function uid(): string {
   return crypto.randomUUID()
 }
