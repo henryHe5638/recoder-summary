@@ -127,9 +127,14 @@ async function processRecording(recordingId: string) {
       const aiName = await generateTitle(settings, labeledText)
       if (aiName) {
         const ts = rec.file_time || Date.now()
-        const d = new Date(ts)
-        const pad = (n: number) => String(n).padStart(2, '0')
-        const prefix = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+        // 固定用 Asia/Shanghai 时区，避免 Docker 容器默认 UTC 导致时间差 8 小时
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Shanghai',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+        }).formatToParts(new Date(ts))
+        const p = Object.fromEntries(parts.map((x) => [x.type, x.value]))
+        const prefix = `${p.year}${p.month}${p.day}${p.hour}${p.minute}${p.second}`
         db.prepare('UPDATE recordings SET title = ? WHERE id = ?').run(`${prefix}_${aiName}`, recordingId)
       }
     }
