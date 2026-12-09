@@ -7,13 +7,14 @@ import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { getToken, api, fmtDuration } from '../api'
+import { getToken, api, fmtDuration, fmtSize, uploadWithProgress } from '../api'
 
 interface Segment { start: number | null; end: number | null; text: string; speaker?: number | null }
 interface Rec {
   id: string; title: string; is_video: number; group_id: string | null
   status: string; transcript: { text: string; segments: Segment[] } | null; summary: string | null
 }
+interface Attachment { id: string; filename: string; size: number; created_at: number }
 
 const route = useRoute()
 const router = useRouter()
@@ -29,6 +30,66 @@ const summaryOpen = ref(false)
 const creatingGroup = ref(false)
 const newGroupName = ref('')
 const groupInput = ref<HTMLInputElement | null>(null)
+
+// 补充附件
+const attachments = ref<Attachment[]>([])
+const attInput = ref<HTMLInputElement | null>(null)
+const attUploading = ref(false)
+const attError = ref('')
+const resummarizing = ref(false)
+
+async function loadAttachments() {
+  const { attachments: list } = await api.get(`/recordings/${route.params.id}/attachments`)
+  attachments.value = list
+}
+
+async function pickAttachments(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length) return
+  const form = new FormData()
+  files.forEach((f) => form.append('files', f))
+  attUploading.value = true
+  attError.value = ''
+  try {
+    await uploadWithProgress(`/recordings/${route.params.id}/attachments`, form, () => {})
+    await loadAttachments()
+  } catch (err: any) {
+    attError.value = err.message
+  } finally {
+    attUploading.value = false
+  }
+}
+
+function downloadAttachment(a: Attachment) {
+  const el = document.createElement('a')
+  el.href = `/api/recordings/${route.params.id}/attachments/${a.id}/download?token=${encodeURIComponent(getToken() || '')}`
+  el.download = a.filename
+  el.click()
+}
+
+async function removeAttachment(a: Attachment) {
+  if (!confirm(`删除附件「${a.filename}」？`)) return
+  await api.del(`/recordings/${route.params.id}/attachments/${a.id}`)
+  loadAttachments()
+}
+
+// 结合附件重新总结：LLM 把附件信息整合进现有总结
+async function resummarize() {
+  if (!attachments.value.length) return
+  if (!confirm('将结合所有可读取的附件内容重新生成总结，现有总结会被更新。继续？')) return
+  resummarizing.value = true
+  attError.value = ''
+  try {
+    const { summary } = await api.post(`/recordings/${route.params.id}/resummarize`, {})
+    rec.value!.summary = summary
+  } catch (err: any) {
+    attError.value = err.message
+  } finally {
+    resummarizing.value = false
+  }
+}
 
 const mediaUrl = ref('')
 const mediaType = ref<'video' | 'audio'>('audio')
@@ -136,6 +197,7 @@ async function reprocess() {
 onMounted(async () => {
   await load()
   groups.value = (await api.get('/groups')).groups
+  loadAttachments()
 })
 onUnmounted(() => clearInterval(pollTimer))
 </script>
@@ -220,6 +282,38 @@ onUnmounted(() => clearInterval(pollTimer))
           </div>
         </template>
         <p v-else class="muted" style="margin: 14px 0 0">暂无总结</p>
+      </div>
+
+      <div class="card attachment-card">
+        <div class="section-head">
+          <h3>补充附件</h3>
+          <div class="row" style="gap: 8px">
+            <input ref="attInput" type="file" multiple style="display: none" @change="pickAttachments" />
+            <button class="ghost small" :disabled="attUploading" @click="attInput?.click()">
+              {{ attUploading ? '上传中…' : '＋ 添加附件' }}
+            </button>
+            <button
+              class="ghost small"
+              :disabled="!attachments.length || resummarizing"
+              title="结合附件内容更新 AI 总结（仅文本类附件参与）"
+              @click="resummarize"
+            >
+              {{ resummarizing ? '总结更新中…' : '结合附件重新总结' }}
+            </button>
+          </div>
+        </div>
+        <p v-if="attError" class="error-text">{{ attError }}</p>
+        <p v-if="!attachments.length" class="muted" style="margin: 10px 0 0">
+          暂无附件。可上传补充材料（文本类附件如 txt/md/csv 等可参与重新总结），单个不超过 50MB。
+        </p>
+        <div v-for="a in attachments" :key="a.id" class="attachment-item">
+          <span class="attachment-name" :title="a.filename">📎 {{ a.filename }}</span>
+          <span class="muted">{{ fmtSize(a.size) }}</span>
+          <span class="row" style="gap: 6px">
+            <button class="ghost small" @click="downloadAttachment(a)">下载</button>
+            <button class="danger small" @click="removeAttachment(a)">删除</button>
+          </span>
+        </div>
       </div>
 
       <div class="card transcript-card">

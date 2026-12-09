@@ -97,6 +97,20 @@ try { db.exec('ALTER TABLE settings ADD COLUMN upload_concurrency INTEGER DEFAUL
 // 后期新增列的迁移
 try { db.exec('ALTER TABLE recordings ADD COLUMN play_path TEXT') } catch { /* 已存在 */ }
 
+// 附件表：一个录音可挂多个补充附件，文件存在 data/recordings/<录音id>/attachments/
+db.exec(`
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  recording_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_att_rec ON attachments(recording_id);
+`)
+
 // 文件布局迁移：旧的 uploads/ m4a/ play/ 平铺目录 → 一条录音一个文件夹 data/recordings/<id>/
 {
   const fs = require('node:fs')

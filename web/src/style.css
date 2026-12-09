@@ -770,3 +770,8 @@ table.data td.actions { text-align: right; white-space: nowrap; }
 .upload-status { min-width: 40px; text-align: right; color: #16a34a; }
 .upload-status.err { color: #dc2626; }
 .progress-inner.err { background: #dc2626; }
+
+/* 详情页补充附件卡片 */
+.attachment-card .section-head { display: flex; align-items: center; justify-content: space-between; }
+.attachment-item { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid #f3f4f6; font-size: 13px; }
+.attachment-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

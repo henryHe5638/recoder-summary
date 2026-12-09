@@ -17,6 +17,8 @@ import { DATA_DIR } from '../config'
 import { authRequired, AuthedRequest } from '../auth'
 import { enqueue } from '../jobs'
 import { deleteFiles } from '../fileStore'
+import { getGlobalSettings } from '../settingsStore'
+import { resummarizeWithAttachments } from '../providers'
 
 export const recordingsRouter = Router()
 recordingsRouter.use(authRequired)
@@ -174,5 +176,105 @@ recordingsRouter.get('/:id/download', (req: AuthedRequest, res: Response) => {
   if (!rec) return
   if (!rec.m4a_path || !fs.existsSync(rec.m4a_path)) return res.status(404).json({ error: 'm4a 尚未生成' })
   res.download(rec.m4a_path, `${rec.title}.m4a`)
+})
+
+// ---------- 补充附件 ----------
+// 一个录音可挂多个附件，文件存在 data/recordings/<录音id>/attachments/；
+// 文本类附件（或可被 UTF-8 读取的文件）可参与「结合附件重新总结」。
+
+interface AttachmentRow {
+  id: string; recording_id: string; user_id: string
+  filename: string; path: string; size: number; created_at: number
+}
+
+const attStorage = multer.diskStorage({
+  destination: path.join(DATA_DIR, 'tmp'),
+  filename: (_req, file, cb) => cb(null, `att-${crypto.randomUUID()}${path.extname(file.originalname)}`),
+})
+const attUpload = multer({ storage: attStorage, limits: { fileSize: 50 * 1024 * 1024 } })
+
+// 附件列表
+recordingsRouter.get('/:id/attachments', (req: AuthedRequest, res: Response) => {
+  const rec = getOwned(req, res)
+  if (!rec) return
+  const rows = db.prepare('SELECT id, filename, size, created_at FROM attachments WHERE recording_id = ? ORDER BY created_at DESC')
+    .all(rec.id) as Partial<AttachmentRow>[]
+  res.json({ attachments: rows })
+})
+
+// 上传附件（多文件）
+recordingsRouter.post('/:id/attachments', attUpload.array('files', 20), (req: AuthedRequest, res: Response) => {
+  const rec = getOwned(req, res)
+  if (!rec) return
+  const files = (req.files as Express.Multer.File[]) || []
+  if (!files.length) return res.status(400).json({ error: '没有文件' })
+  const dir = path.join(DATA_DIR, 'recordings', rec.id, 'attachments')
+  fs.mkdirSync(dir, { recursive: true })
+  const insert = db.prepare('INSERT INTO attachments (id, recording_id, user_id, filename, path, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  const saved: { id: string; filename: string; size: number }[] = []
+  for (const f of files) {
+    const id = uid()
+    const filename = Buffer.from(f.originalname, 'latin1').toString('utf8')
+    const dest = path.join(dir, `${id}${path.extname(filename)}`)
+    fs.renameSync(f.path, dest)
+    insert.run(id, rec.id, req.user!.id, filename, dest, f.size, Date.now())
+    saved.push({ id, filename, size: f.size })
+  }
+  res.json({ attachments: saved })
+})
+
+// 下载附件
+recordingsRouter.get('/:id/attachments/:attId/download', (req: AuthedRequest, res: Response) => {
+  const rec = getOwned(req, res)
+  if (!rec) return
+  const att = db.prepare('SELECT * FROM attachments WHERE id = ? AND recording_id = ?').get(req.params.attId, rec.id) as AttachmentRow | undefined
+  if (!att || !fs.existsSync(att.path)) return res.status(404).json({ error: '附件不存在' })
+  res.download(att.path, att.filename)
+})
+
+// 删除附件
+recordingsRouter.delete('/:id/attachments/:attId', (req: AuthedRequest, res: Response) => {
+  const rec = getOwned(req, res)
+  if (!rec) return
+  const att = db.prepare('SELECT * FROM attachments WHERE id = ? AND recording_id = ?').get(req.params.attId, rec.id) as AttachmentRow | undefined
+  if (!att) return res.status(404).json({ error: '附件不存在' })
+  db.prepare('DELETE FROM attachments WHERE id = ?').run(att.id)
+  try { fs.unlinkSync(att.path) } catch { /* ignore */ }
+  res.json({ ok: true })
+})
+
+/** 读取附件文本内容：文本类直接读 UTF-8；二进制文件返回 null（不参与总结） */
+function extractAttachmentText(filePath: string): string | null {
+  try {
+    const buf = fs.readFileSync(filePath)
+    if (buf.includes(0)) return null // 含 NUL 字节视为二进制
+    const text = buf.toString('utf8').trim()
+    if (!text) return null
+    return text.slice(0, 15000)
+  } catch {
+    return null
+  }
+}
+
+// 结合附件重新总结：原总结 + 逐字稿 + 附件文本 → LLM 输出更新后的总结
+recordingsRouter.post('/:id/resummarize', async (req: AuthedRequest, res: Response) => {
+  const rec = getOwned(req, res)
+  if (!rec) return
+  const settings = getGlobalSettings()
+  if (!settings.llm_api_key) return res.status(400).json({ error: '未配置大模型 API Key（请联系管理员在设置页填写）' })
+  const atts = db.prepare('SELECT * FROM attachments WHERE recording_id = ?').all(rec.id) as AttachmentRow[]
+  const readable = atts
+    .map((a) => ({ name: a.filename, text: extractAttachmentText(a.path) }))
+    .filter((a): a is { name: string; text: string } => !!a.text)
+  if (!readable.length) return res.status(400).json({ error: '没有可读取文本内容的附件（仅支持文本类附件参与总结）' })
+  let transcriptText = ''
+  try { transcriptText = JSON.parse(rec.transcript || '{}').text || '' } catch { /* ignore */ }
+  try {
+    const summary = await resummarizeWithAttachments(settings, transcriptText, rec.summary || '', readable)
+    db.prepare('UPDATE recordings SET summary = ? WHERE id = ?').run(summary, rec.id)
+    res.json({ summary })
+  } catch (e: any) {
+    res.status(500).json({ error: e.message || '总结失败' })
+  }
 })
 

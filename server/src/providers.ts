@@ -91,6 +91,39 @@ export async function generateTitle(settings: UserSettings, transcript: string):
   }
 }
 
+/**
+ * 结合补充附件重新生成总结：把附件文本与逐字稿/原总结一起交给 LLM，
+ * 输出更新后的 Markdown 总结（附件信息标注「附件补充」来源）。
+ */
+export async function resummarizeWithAttachments(
+  settings: UserSettings,
+  transcript: string,
+  prevSummary: string,
+  attachments: { name: string; text: string }[],
+): Promise<string> {
+  if (!settings.llm_api_key) throw new Error('未配置大模型 API Key（请联系管理员在设置页填写）')
+  const client = new OpenAI({ baseURL: settings.llm_base_url, apiKey: settings.llm_api_key })
+  const attText = attachments
+    .map((a, i) => `【附件${i + 1}：${a.name}】\n${a.text.slice(0, 8000)}`)
+    .join('\n\n')
+  const prompt = `请结合以下信息，输出一份更新后的中文总结（Markdown 格式，含主题、要点、结论/待办）。
+
+【原总结】
+${prevSummary.slice(0, 4000) || '（无）'}
+
+【录音逐字稿（节选）】
+${transcript.slice(0, 6000) || '（无）'}
+
+${attText}
+
+要求：将附件中与录音内容相关的新信息整合进总结，来自附件的内容请标注「（附件补充）」；若附件与录音无关，简要说明即可。`
+  const resp = await client.chat.completions.create({
+    model: settings.llm_model,
+    messages: [{ role: 'user', content: prompt }],
+  })
+  return (resp.choices[0]?.message?.content || '').trim() || prevSummary
+}
+
 const CHUNK_CHARS = 6000
 
 function splitText(text: string): string[] {
