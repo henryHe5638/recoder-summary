@@ -238,9 +238,14 @@ function startLiveTimers() {
   }, 2500)
 }
 
-// 离开页面前提示（录制会中断，但已上传部分会保留，2 分钟内重连可续）
+// 离开/刷新页面前提示：录制会中断（已上传部分会保留，2 分钟内重开可续录）
 function beforeUnload(e: BeforeUnloadEvent) {
-  if (isLive.value && liveState.value === 'capturing') e.preventDefault()
+  if (isLive.value && liveState.value === 'capturing') {
+    e.preventDefault()
+    // 现代浏览器忽略自定义文案，但必须设置 returnValue 才会弹出原生确认框
+    e.returnValue = '正在录制中，离开页面将中断录制（已录内容会保留）。确定离开吗？'
+    return e.returnValue
+  }
 }
 
 const summaryHtml = computed(() =>
