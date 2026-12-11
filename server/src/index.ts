@@ -6,6 +6,7 @@ import express from 'express'
 import cors from 'cors'
 import path from 'node:path'
 import fs from 'node:fs'
+import http from 'node:http'
 import { PORT, WEB_DIST } from './config'
 import { authRouter, adminRouter } from './auth'
 import { recordingsRouter } from './routes/recordings'
@@ -13,7 +14,9 @@ import { groupsRouter } from './routes/groups'
 import { settingsRouter } from './routes/settings'
 import { packageRouter } from './routes/package'
 import { uploadsRouter } from './routes/uploads'
+import { liveRouter } from './routes/live'
 import { resumeInterrupted } from './jobs'
+import { attachLiveWs, interruptAllLive } from './live'
 
 const app = express()
 app.use(cors())
@@ -24,6 +27,7 @@ app.get('/api/health', (_req, res) => res.json({ ok: true }))
 app.use('/api/auth', authRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/recordings', recordingsRouter)
+app.use('/api/recordings', liveRouter)
 app.use('/api/groups', groupsRouter)
 app.use('/api/settings', settingsRouter)
 app.use('/api/uploads', uploadsRouter)
@@ -42,4 +46,8 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 })
 
 resumeInterrupted()
-app.listen(PORT, () => console.log(`服务已启动: http://localhost:${PORT}`))
+interruptAllLive() // 服务重启后，录制中的会话标记为中断
+// 用 http.Server 包装以支持 WebSocket（实时录音推流）
+const server = http.createServer(app)
+attachLiveWs(server)
+server.listen(PORT, () => console.log(`服务已启动: http://localhost:${PORT}`))

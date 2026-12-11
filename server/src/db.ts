@@ -94,6 +94,8 @@ if (!admin) {
 try { db.exec("ALTER TABLE settings ADD COLUMN asr_provider TEXT DEFAULT 'openai'") } catch { /* 已存在 */ }
 // 上传并行数（管理员可配）
 try { db.exec('ALTER TABLE settings ADD COLUMN upload_concurrency INTEGER DEFAULT 2') } catch { /* 已存在 */ }
+// 实时转写模型（网页录音用，阿里云百炼 realtime 系列）
+try { db.exec("ALTER TABLE settings ADD COLUMN asr_realtime_model TEXT DEFAULT 'paraformer-realtime-v2'") } catch { /* 已存在 */ }
 // 后期新增列的迁移
 try { db.exec('ALTER TABLE recordings ADD COLUMN play_path TEXT') } catch { /* 已存在 */ }
 

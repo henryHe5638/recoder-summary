@@ -29,8 +29,19 @@ const error = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const STATUS_TEXT: Record<string, string> = {
-  pending: '排队中', transcoding: '转码中', transcribing: '转写中',
+  recording: '录制中', pending: '排队中', transcoding: '转码中', transcribing: '转写中',
   summarizing: '总结中', done: '完成', error: '失败',
+}
+
+// 发起网页实时录制：创建会话后跳详情页采集音频
+async function startLiveRec() {
+  error.value = ''
+  try {
+    const { id } = await api.post('/recordings/live/start', { groupId: currentGroupId() })
+    router.push(`/recording/${id}`)
+  } catch (e: any) {
+    error.value = e.message
+  }
 }
 
 let timer: number | undefined
@@ -231,6 +242,7 @@ onUnmounted(() => {
         <div class="toolbar">
           <input ref="fileInput" type="file" multiple accept="video/*,audio/*,.m4a,.mp3,.wav,.flac,.aac,.ogg" style="display: none" @change="pickFiles" />
           <button @click="fileInput?.click()">＋ 上传音视频</button>
+          <button class="ghost" title="网页实时录制：逐字稿实时生成，每 5 分钟刷新总结" @click="startLiveRec">● 录制</button>
           <div class="toolbar-spacer"></div>
           <div class="toolbar-filters">
             <input v-model="keyword" class="search" placeholder="模糊搜索（标题/逐字稿/总结）" />

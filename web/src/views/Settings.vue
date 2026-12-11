@@ -9,7 +9,7 @@ import { api, fmtSize } from '../api'
 const role = ref('')
 const form = ref({
   asr_provider: 'openai',
-  asr_base_url: '', asr_api_key: '', asr_model: '',
+  asr_base_url: '', asr_api_key: '', asr_model: '', asr_realtime_model: 'paraformer-realtime-v2',
   llm_base_url: '', llm_api_key: '', llm_model: '',
   upload_concurrency: 2 as number | string,
 })
@@ -154,6 +154,13 @@ async function changePassword() {
             <option v-for="m in asrModels" :key="m" :value="m" />
           </datalist>
           <p v-if="fetchMsg.asr" class="muted" style="margin-top: -6px">{{ fetchMsg.asr }}</p>
+          <label v-if="form.asr_provider === 'aliyun'" class="field">
+            <span>实时转写模型（网页录制用）</span>
+            <input v-model="form.asr_realtime_model" placeholder="paraformer-realtime-v2" />
+          </label>
+          <p v-if="form.asr_provider === 'aliyun'" class="muted" style="margin-top: -8px">
+            网页「● 录制」功能的实时转写模型，填阿里云百炼 realtime 系列（如 paraformer-realtime-v2）。
+          </p>
         </div>
 
         <div class="form-section">

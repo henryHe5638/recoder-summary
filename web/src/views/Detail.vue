@@ -30,6 +30,7 @@ const summaryOpen = ref(false)
 const creatingGroup = ref(false)
 const newGroupName = ref('')
 const groupInput = ref<HTMLInputElement | null>(null)
+const transcriptEl = ref<HTMLElement | null>(null)
 
 // 补充附件
 const attachments = ref<Attachment[]>([])
@@ -94,6 +95,154 @@ async function resummarize() {
 const mediaUrl = ref('')
 const mediaType = ref<'video' | 'audio'>('audio')
 
+// ---------- 网页实时录制（status === 'recording' 时启用） ----------
+const isLive = computed(() => rec.value?.status === 'recording')
+const liveState = ref<'idle' | 'capturing' | 'stopping' | 'error'>('idle')
+const liveError = ref('')
+const liveElapsed = ref(0)
+let liveWs: WebSocket | null = null
+let liveCtx: AudioContext | null = null
+let liveStream: MediaStream | null = null
+let livePollTimer: number | undefined
+let liveElapsedTimer: number | undefined
+
+// AudioWorklet 处理器（内联为 Blob，避免额外文件）：把采样帧原样转发给主线程
+const WORKLET_CODE = `
+class PcmCapture extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0]
+    if (ch && ch.length) this.port.postMessage(ch.slice(0))
+    return true
+  }
+}
+registerProcessor('pcm-capture', PcmCapture)
+`
+
+// Float32 重采样到 16kHz 并转 Int16 PCM
+function resampleTo16k(input: Float32Array, srcRate: number): Int16Array {
+  const ratio = srcRate / 16000
+  const outLen = Math.floor(input.length / ratio)
+  const out = new Int16Array(outLen)
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio
+    const idx = Math.floor(pos)
+    const frac = pos - idx
+    const a = input[idx] || 0
+    const b = input[idx + 1] ?? a
+    const v = Math.max(-1, Math.min(1, a + (b - a) * frac))
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff
+  }
+  return out
+}
+
+async function startCapture() {
+  liveError.value = ''
+  liveState.value = 'capturing'
+  try {
+    liveStream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    })
+  } catch (e: any) {
+    liveState.value = 'error'
+    liveError.value = '无法访问麦克风：需要 HTTPS，或在浏览器 chrome://flags 的 insecure-origins 中把本站地址加入安全源白名单后重试'
+    return
+  }
+  try {
+    liveCtx = new AudioContext()
+    const url = URL.createObjectURL(new Blob([WORKLET_CODE], { type: 'application/javascript' }))
+    await liveCtx.audioWorklet.addModule(url)
+    URL.revokeObjectURL(url)
+    const src = liveCtx.createMediaStreamSource(liveStream)
+    const node = new AudioWorkletNode(liveCtx, 'pcm-capture')
+    src.connect(node)
+    // 缓冲攒批后重采样发送（约每 0.25s 一批）
+    let buf: number[] = []
+    const rate = liveCtx.sampleRate
+    node.port.onmessage = (e) => {
+      const chunk = e.data as Float32Array
+      for (let i = 0; i < chunk.length; i++) buf.push(chunk[i])
+      if (buf.length >= Math.floor(rate / 4)) {
+        const pcm = resampleTo16k(Float32Array.from(buf), rate)
+        buf = []
+        if (liveWs?.readyState === WebSocket.OPEN) liveWs.send(pcm.buffer)
+      }
+    }
+    const wsProto = location.protocol === 'https:' ? 'wss' : 'ws'
+    liveWs = new WebSocket(`${wsProto}://${location.host}/api/live/${route.params.id}/stream?token=${encodeURIComponent(getToken() || '')}`)
+    liveWs.binaryType = 'arraybuffer'
+    liveWs.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data)
+        if (msg.type === 'error') liveError.value = msg.error
+      } catch { /* ignore */ }
+    }
+    liveWs.onclose = () => {
+      // 录制中连接断开：尝试重连续录（服务端保留 2 分钟会话）
+      if (isLive.value && liveState.value === 'capturing') {
+        setTimeout(() => { if (isLive.value && liveState.value === 'capturing') reconnectWs() }, 2000)
+      }
+    }
+  } catch (e: any) {
+    liveState.value = 'error'
+    liveError.value = `音频采集初始化失败：${e.message || e}`
+  }
+}
+
+function reconnectWs() {
+  const wsProto = location.protocol === 'https:' ? 'wss' : 'ws'
+  liveWs = new WebSocket(`${wsProto}://${location.host}/api/live/${route.params.id}/stream?token=${encodeURIComponent(getToken() || '')}`)
+  liveWs.binaryType = 'arraybuffer'
+  liveWs.onclose = () => {
+    if (isLive.value && liveState.value === 'capturing') {
+      setTimeout(() => { if (isLive.value && liveState.value === 'capturing') reconnectWs() }, 2000)
+    }
+  }
+}
+
+async function stopLive() {
+  if (liveState.value === 'stopping') return
+  liveState.value = 'stopping'
+  // 通知服务端收尾（转码、起名、最终总结在服务端异步执行）
+  try { liveWs?.send(JSON.stringify({ type: 'stop' })) } catch { /* ignore */ }
+  try { await api.post(`/recordings/${route.params.id}/live/stop`, {}) } catch { /* ignore */ }
+  stopCapture()
+}
+
+function stopCapture() {
+  try { liveWs?.close() } catch { /* ignore */ }
+  liveWs = null
+  liveStream?.getTracks().forEach((t) => t.stop())
+  liveStream = null
+  liveCtx?.close().catch(() => {})
+  liveCtx = null
+}
+
+function startLiveTimers() {
+  const createdAt = (rec.value as any)?.created_at || Date.now()
+  liveElapsedTimer = window.setInterval(() => {
+    liveElapsed.value = Math.floor((Date.now() - createdAt) / 1000)
+  }, 1000)
+  // 录制中轮询详情：逐字稿实时增长，总结每 5 分钟刷新
+  livePollTimer = window.setInterval(async () => {
+    try {
+      const { recording } = await api.get(`/recordings/${route.params.id}`)
+      rec.value = { ...rec.value!, ...recording }
+      if (recording.status !== 'recording') {
+        clearInterval(livePollTimer)
+        clearInterval(liveElapsedTimer)
+        stopCapture()
+        liveState.value = 'idle'
+        await load() // 完成后加载媒体地址
+      }
+    } catch { /* ignore */ }
+  }, 2500)
+}
+
+// 离开页面前提示（录制会中断，但已上传部分会保留，2 分钟内重连可续）
+function beforeUnload(e: BeforeUnloadEvent) {
+  if (isLive.value && liveState.value === 'capturing') e.preventDefault()
+}
+
 const summaryHtml = computed(() =>
   rec.value?.summary ? DOMPurify.sanitize(marked.parse(rec.value.summary, { async: false })) : '',
 )
@@ -115,11 +264,20 @@ async function load() {
 
 function onTimeUpdate(e: Event) {
   currentTime.value = (e.target as HTMLMediaElement).currentTime
-  if (autoScroll.value && activeSeg.value >= 0) {
-    nextTick(() => {
-      document.querySelector('.seg.active')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-    })
-  }
+  if (!autoScroll.value || activeSeg.value < 0) return
+  nextTick(() => {
+    // 只滚动逐字稿容器本身，避免 scrollIntoView 连带滚动整个页面
+    const box = transcriptEl.value
+    const el = box?.querySelector('.seg.active') as HTMLElement | null
+    if (!box || !el) return
+    const boxRect = box.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    if (elRect.top < boxRect.top) {
+      box.scrollTo({ top: box.scrollTop + elRect.top - boxRect.top - 8, behavior: 'smooth' })
+    } else if (elRect.bottom > boxRect.bottom) {
+      box.scrollTo({ top: box.scrollTop + elRect.bottom - boxRect.bottom + 8, behavior: 'smooth' })
+    }
+  })
 }
 
 function seek(seg: Segment) {
@@ -198,8 +356,21 @@ onMounted(async () => {
   await load()
   groups.value = (await api.get('/groups')).groups
   loadAttachments()
+  // 录制中的记录：自动开始采集与轮询
+  if (rec.value?.status === 'recording') {
+    startLiveTimers()
+    window.addEventListener('beforeunload', beforeUnload)
+    startCapture()
+  }
 })
-onUnmounted(() => clearInterval(pollTimer))
+onUnmounted(() => {
+  clearInterval(pollTimer)
+  clearInterval(livePollTimer)
+  clearInterval(liveElapsedTimer)
+  window.removeEventListener('beforeunload', beforeUnload)
+  // 组件卸载只断开本地采集连接，服务端会话保留 2 分钟可重连续录
+  stopCapture()
+})
 </script>
 
 <template>
@@ -244,8 +415,23 @@ onUnmounted(() => clearInterval(pollTimer))
       </p>
     </div>
 
+    <div v-if="isLive" class="card live-panel">
+      <div class="live-status">
+        <span class="live-dot"></span>
+        <strong>录制中</strong>
+        <span class="muted">{{ fmtDuration(liveElapsed) }}</span>
+        <span v-if="liveState === 'capturing'" class="muted">正在采集并实时转写，总结每 5 分钟自动刷新</span>
+        <span v-else-if="liveState === 'stopping'" class="muted">正在收尾（转码、最终总结）…</span>
+      </div>
+      <p v-if="liveError" class="error-text">{{ liveError }}</p>
+      <div class="row" style="gap: 8px">
+        <button v-if="liveState === 'error' || liveState === 'idle'" @click="startCapture">开始采集</button>
+        <button v-if="liveState === 'capturing'" class="danger" @click="stopLive">■ 停止录制</button>
+      </div>
+    </div>
+
     <div class="detail-grid" :class="{ 'video-grid': mediaType === 'video' }">
-      <div class="card player-box">
+      <div v-if="!isLive" class="card player-box">
         <video v-if="mediaType === 'video'" :src="mediaUrl" controls ref="player" @timeupdate="onTimeUpdate"></video>
         <audio v-else :src="mediaUrl" controls ref="player" @timeupdate="onTimeUpdate"></audio>
       </div>
@@ -284,6 +470,26 @@ onUnmounted(() => clearInterval(pollTimer))
         <p v-else class="muted" style="margin: 14px 0 0">暂无总结</p>
       </div>
 
+      <div class="card transcript-card">
+        <div class="section-head">
+          <h3>逐字稿</h3>
+          <label class="muted row" style="gap: 6px">
+            <input type="checkbox" v-model="autoScroll" /> 跟随播放滚动
+          </label>
+        </div>
+        <div class="transcript" ref="transcriptEl">
+          <template v-if="rec.transcript?.segments?.length">
+            <div v-for="(seg, i) in rec.transcript.segments" :key="i" class="seg"
+                 :class="{ active: i === activeSeg, untimed: seg.start == null }" @click="seek(seg)">
+              <span class="t">{{ seg.start == null ? '--:--' : fmtDuration(seg.start) }}</span>
+              <span v-if="seg.speaker != null" class="speaker" :class="`spk-${seg.speaker % 6}`">说话人{{ seg.speaker + 1 }}</span>
+              <span>{{ seg.text }}</span>
+            </div>
+          </template>
+          <p v-else class="muted" style="margin: 0">暂无逐字稿</p>
+        </div>
+      </div>
+
       <div class="card attachment-card">
         <div class="section-head">
           <h3>补充附件</h3>
@@ -313,26 +519,6 @@ onUnmounted(() => clearInterval(pollTimer))
             <button class="ghost small" @click="downloadAttachment(a)">下载</button>
             <button class="danger small" @click="removeAttachment(a)">删除</button>
           </span>
-        </div>
-      </div>
-
-      <div class="card transcript-card">
-        <div class="section-head">
-          <h3>逐字稿</h3>
-          <label class="muted row" style="gap: 6px">
-            <input type="checkbox" v-model="autoScroll" /> 跟随播放滚动
-          </label>
-        </div>
-        <div class="transcript">
-          <template v-if="rec.transcript?.segments?.length">
-            <div v-for="(seg, i) in rec.transcript.segments" :key="i" class="seg"
-                 :class="{ active: i === activeSeg, untimed: seg.start == null }" @click="seek(seg)">
-              <span class="t">{{ seg.start == null ? '--:--' : fmtDuration(seg.start) }}</span>
-              <span v-if="seg.speaker != null" class="speaker" :class="`spk-${seg.speaker % 6}`">说话人{{ seg.speaker + 1 }}</span>
-              <span>{{ seg.text }}</span>
-            </div>
-          </template>
-          <p v-else class="muted" style="margin: 0">暂无逐字稿</p>
         </div>
       </div>
     </div>

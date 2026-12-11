@@ -12,6 +12,7 @@ export interface UserSettings {
   asr_base_url: string
   asr_api_key: string
   asr_model: string
+  asr_realtime_model?: string // 网页录音实时转写模型（阿里云 realtime 系列）
   llm_base_url: string
   llm_api_key: string
   llm_model: string

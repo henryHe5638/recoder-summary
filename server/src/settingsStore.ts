@@ -26,7 +26,7 @@ export function getGlobalSettings(): UserSettings {
 
 export function updateGlobalSettings(patch: Partial<UserSettings>) {
   db.prepare('INSERT OR IGNORE INTO settings (user_id) VALUES (?)').run(GLOBAL_ID)
-  const fields = ['asr_provider', 'asr_base_url', 'asr_api_key', 'asr_model', 'llm_base_url', 'llm_api_key', 'llm_model'] as const
+  const fields = ['asr_provider', 'asr_base_url', 'asr_api_key', 'asr_model', 'asr_realtime_model', 'llm_base_url', 'llm_api_key', 'llm_model'] as const
   const updates: string[] = []
   const params: any[] = []
   for (const f of fields) {

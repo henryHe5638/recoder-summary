@@ -12,13 +12,13 @@ import { diskUsage } from '../usage'
 export const settingsRouter = Router()
 settingsRouter.use(authRequired)
 
-const FIELDS = ['asr_provider', 'asr_base_url', 'asr_api_key', 'asr_model', 'llm_base_url', 'llm_api_key', 'llm_model', 'upload_concurrency'] as const
+const FIELDS = ['asr_provider', 'asr_base_url', 'asr_api_key', 'asr_model', 'asr_realtime_model', 'llm_base_url', 'llm_api_key', 'llm_model', 'upload_concurrency'] as const
 
 // 模型配置：仅管理员可读写（全局生效）
 settingsRouter.get('/', adminRequired, (_req: AuthedRequest, res: Response) => {
   const s = getGlobalSettings() as any
   const out: Record<string, any> = {}
-  for (const f of FIELDS) out[f] = s[f] ?? (f === 'asr_provider' ? 'openai' : f === 'upload_concurrency' ? 2 : '')
+  for (const f of FIELDS) out[f] = s[f] ?? (f === 'asr_provider' ? 'openai' : f === 'upload_concurrency' ? 2 : f === 'asr_realtime_model' ? 'paraformer-realtime-v2' : '')
   res.json({ settings: out })
 })
 
