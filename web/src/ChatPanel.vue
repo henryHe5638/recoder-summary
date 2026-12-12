@@ -46,16 +46,15 @@ const filteredRecs = computed(() => {
   return list.filter((r) => q.split('').every((ch) => r.title.toLowerCase().includes(ch)))
 })
 
-// 当前筛选结果是否已全部选中 → 按钮切换为「取消选择」
-const allFilteredSelected = computed(() =>
-  filteredRecs.value.length > 0 &&
-  filteredRecs.value.every((r) => session.value?.recordingIds.includes(r.id)),
+// 当前筛选结果中只要有任意一个被选中 → 按钮切换为「取消选择」
+const anyFilteredSelected = computed(() =>
+  filteredRecs.value.some((r) => session.value?.recordingIds.includes(r.id)),
 )
 
-// 全选当前筛选结果（追加，不覆盖已选）；已全选时改为取消这些选择
+// 全选当前筛选结果（追加，不覆盖已选）；筛选结果中有已选时改为取消这些选择
 function toggleAllFiltered() {
   const ids = new Set(session.value?.recordingIds || [])
-  if (allFilteredSelected.value) {
+  if (anyFilteredSelected.value) {
     for (const r of filteredRecs.value) ids.delete(r.id)
   } else {
     for (const r of filteredRecs.value) ids.add(r.id)
@@ -158,8 +157,8 @@ onMounted(() => reloadData())
               <option value="none">未分组</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
-            <button class="ghost small" :disabled="!filteredRecs.length" :title="allFilteredSelected ? '把当前筛选结果从上下文移除' : '把当前筛选结果全部加入上下文'" @click="toggleAllFiltered">
-              {{ allFilteredSelected ? '取消选择' : '全选' }}
+            <button class="ghost small" :disabled="!filteredRecs.length" :title="anyFilteredSelected ? '把当前筛选结果从上下文移除' : '把当前筛选结果全部加入上下文'" @click="toggleAllFiltered">
+              {{ anyFilteredSelected ? '取消选择' : '全选' }}
             </button>
           </div>
           <input v-model="keyword" class="search" placeholder="模糊搜索标题…" style="margin-top: 6px" />
