@@ -6,7 +6,7 @@
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { api, fmtTime } from './api'
+import { api, fmtTime, getToken } from './api'
 import {
   chatState, activeSession, newSession, selectSession, removeSession,
   closeChat, setSessionRecordings, sendChatMessage,
@@ -46,12 +46,41 @@ const filteredRecs = computed(() => {
   return list.filter((r) => q.split('').every((ch) => r.title.toLowerCase().includes(ch)))
 })
 
-// 全选当前筛选结果（追加，不覆盖已选）
-function selectAllFiltered() {
+// 当前筛选结果是否已全部选中 → 按钮切换为「取消选择」
+const allFilteredSelected = computed(() =>
+  filteredRecs.value.length > 0 &&
+  filteredRecs.value.every((r) => session.value?.recordingIds.includes(r.id)),
+)
+
+// 全选当前筛选结果（追加，不覆盖已选）；已全选时改为取消这些选择
+function toggleAllFiltered() {
   const ids = new Set(session.value?.recordingIds || [])
-  for (const r of filteredRecs.value) ids.add(r.id)
+  if (allFilteredSelected.value) {
+    for (const r of filteredRecs.value) ids.delete(r.id)
+  } else {
+    for (const r of filteredRecs.value) ids.add(r.id)
+  }
   setSessionRecordings([...ids])
 }
+
+// 抽屉打开时刷新录音/分组列表；切换用户（token 变化）后强制重载并清掉不属于当前用户的选择
+let loadedToken: string | null = null
+async function reloadData(force = false) {
+  const token = getToken()
+  if (!force && token === loadedToken && recordings.value.length) return
+  loadedToken = token
+  recordings.value = (await api.get('/recordings?groupId=all&sort=time&order=desc')).recordings
+  groups.value = (await api.get('/groups')).groups
+  // 清掉会话里已不属于当前用户（或已删除）的录音选择
+  const valid = new Set(recordings.value.map((r) => r.id))
+  for (const s of chatState.sessions) {
+    s.recordingIds = s.recordingIds.filter((id) => valid.has(id))
+  }
+}
+
+watch(() => chatState.open, (open) => {
+  if (open) reloadData()
+})
 
 function toggleRec(id: string) {
   const ids = [...(session.value?.recordingIds || [])]
@@ -81,10 +110,7 @@ async function send() {
 watch(() => session.value?.messages.length, scrollBottom)
 watch(() => chatState.sending, scrollBottom)
 
-onMounted(async () => {
-  recordings.value = (await api.get('/recordings?groupId=all&sort=time&order=desc')).recordings
-  groups.value = (await api.get('/groups')).groups
-})
+onMounted(() => reloadData())
 </script>
 
 <template>
@@ -132,7 +158,9 @@ onMounted(async () => {
               <option value="none">未分组</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
-            <button class="ghost small" :disabled="!filteredRecs.length" title="把当前筛选结果全部加入上下文" @click="selectAllFiltered">全选</button>
+            <button class="ghost small" :disabled="!filteredRecs.length" :title="allFilteredSelected ? '把当前筛选结果从上下文移除' : '把当前筛选结果全部加入上下文'" @click="toggleAllFiltered">
+              {{ allFilteredSelected ? '取消选择' : '全选' }}
+            </button>
           </div>
           <input v-model="keyword" class="search" placeholder="模糊搜索标题…" style="margin-top: 6px" />
           <div class="chat-picker-list">
