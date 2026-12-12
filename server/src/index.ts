@@ -15,6 +15,7 @@ import { settingsRouter } from './routes/settings'
 import { packageRouter } from './routes/package'
 import { uploadsRouter } from './routes/uploads'
 import { liveRouter } from './routes/live'
+import { chatRouter } from './routes/chat'
 import { resumeInterrupted } from './jobs'
 import { attachLiveWs, interruptAllLive } from './live'
 
@@ -31,6 +32,7 @@ app.use('/api/recordings', liveRouter)
 app.use('/api/groups', groupsRouter)
 app.use('/api/settings', settingsRouter)
 app.use('/api/uploads', uploadsRouter)
+app.use('/api', chatRouter)
 app.use('/api', packageRouter)
 
 // 生产模式：托管前端构建产物

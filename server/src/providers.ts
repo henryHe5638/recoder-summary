@@ -142,6 +142,21 @@ ${attText}${imageNote}
   return (resp.choices[0]?.message?.content || '').trim() || prevSummary
 }
 
+/** 通用多轮对话：系统提示 + 消息历史，返回助手回复（用于 AI 对话页） */
+export async function chatWithContext(
+  settings: UserSettings,
+  systemPrompt: string,
+  messages: { role: 'user' | 'assistant'; content: string }[],
+): Promise<string> {
+  if (!settings.llm_api_key) throw new Error('未配置大模型 API Key（请联系管理员在设置页填写）')
+  const client = new OpenAI({ baseURL: settings.llm_base_url, apiKey: settings.llm_api_key })
+  const resp = await client.chat.completions.create({
+    model: settings.llm_model,
+    messages: [{ role: 'system', content: systemPrompt }, ...messages],
+  })
+  return (resp.choices[0]?.message?.content || '').trim()
+}
+
 const CHUNK_CHARS = 6000
 
 function splitText(text: string): string[] {
