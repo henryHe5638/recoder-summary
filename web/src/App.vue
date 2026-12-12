@@ -7,6 +7,8 @@ import { useRouter, useRoute } from 'vue-router'
 import { api, clearToken } from './api'
 import { useTheme } from './theme'
 import { uploadState, cancelTask, retryTask, resumeWithFile, recoverable, loadConfig, UploadTask } from './uploads'
+import { openChat, closeChat, chatState } from './chat'
+import ChatPanel from './ChatPanel.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -74,7 +76,7 @@ function logout() {
       </a>
       <nav v-if="username" class="nav">
         <a class="nav-link" :class="{ active: route.path === '/' }" @click="router.push('/')">录音</a>
-        <a class="nav-link" :class="{ active: route.path === '/chat' }" @click="router.push('/chat')">AI 对话</a>
+        <a class="nav-link" :class="{ active: chatState.open }" @click="chatState.open ? closeChat() : openChat()">AI 对话</a>
         <a class="nav-link" :class="{ active: route.path === '/settings' }" @click="router.push('/settings')">设置</a>
         <a v-if="role === 'admin'" class="nav-link" :class="{ active: route.path === '/admin' }" @click="router.push('/admin')">用户管理</a>
         <span class="user">{{ username }}</span>
@@ -110,5 +112,8 @@ function logout() {
         <button class="ghost small" title="放弃该会话" @click="cancelTask({ uploadId: d.uploadId, key: d.uploadId, status: 'cancelled' } as UploadTask)">✕</button>
       </div>
     </div>
+
+    <!-- AI 对话右侧抽屉（全局） -->
+    <ChatPanel />
   </div>
 </template>

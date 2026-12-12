@@ -8,6 +8,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { getToken, api, fmtDuration, fmtSize, uploadWithProgress } from '../api'
+import { openChat } from '../chat'
 
 interface Segment { start: number | null; end: number | null; text: string; speaker?: number | null }
 interface Rec {
@@ -410,6 +411,7 @@ onUnmounted(() => {
           <button class="small" @click="createGroupAndMove">创建</button>
           <button class="ghost small" @click="cancelCreateGroup">取消</button>
         </div>
+        <button class="ghost small" title="带着本录音的上下文与 AI 讨论" @click="openChat(rec.id)">AI 讨论</button>
         <button class="ghost small" @click="downloadM4a">下载 m4a</button>
         <button class="ghost small" :disabled="reprocessing" @click="reprocess">
           {{ reprocessing ? '重新处理中…' : '重新处理' }}
