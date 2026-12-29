@@ -7,7 +7,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { api, clearToken } from './api'
 import { useTheme } from './theme'
 import { uploadState, cancelTask, retryTask, resumeWithFile, recoverable, loadConfig, UploadTask } from './uploads'
-import { openChat, closeChat, chatState } from './chat'
+import { openChat, closeChat, chatState, syncChatSessions } from './chat'
 import ChatPanel from './ChatPanel.vue'
 
 const router = useRouter()
@@ -58,6 +58,7 @@ onMounted(async () => {
     const { user } = await api.get('/auth/me')
     username.value = user.username
     role.value = user.role
+    syncChatSessions()
   } catch { /* 未登录时路由守卫会跳转 */ }
 })
 
@@ -69,7 +70,7 @@ function logout() {
 
 <template>
   <div class="layout">
-    <header class="topbar">
+    <header v-if="route.path !== '/login'" class="topbar">
       <a class="logo" @click="router.push('/')">
         <span class="logo-mark">🎙</span>
         <span class="logo-text">录音转写总结</span>

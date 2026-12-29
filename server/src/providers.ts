@@ -142,19 +142,77 @@ ${attText}${imageNote}
   return (resp.choices[0]?.message?.content || '').trim() || prevSummary
 }
 
-/** 通用多轮对话：系统提示 + 消息历史，返回助手回复（用于 AI 对话页） */
+export interface ChatStreamHandlers {
+  onContent: (delta: string) => void
+  onReasoning: (delta: string) => void
+  onStatus: (message: string) => void
+}
+
+/** 流式多轮对话；模型可通过工具按需读取材料，工具结果不会直接展示给用户。 */
 export async function chatWithContext(
   settings: UserSettings,
   systemPrompt: string,
   messages: { role: 'user' | 'assistant'; content: string }[],
+  tools: any[],
+  executeTool: (name: string, args: any) => Promise<string>,
+  handlers: ChatStreamHandlers,
 ): Promise<string> {
   if (!settings.llm_api_key) throw new Error('未配置大模型 API Key（请联系管理员在设置页填写）')
   const client = new OpenAI({ baseURL: settings.llm_base_url, apiKey: settings.llm_api_key })
-  const resp = await client.chat.completions.create({
-    model: settings.llm_model,
-    messages: [{ role: 'system', content: systemPrompt }, ...messages],
-  })
-  return (resp.choices[0]?.message?.content || '').trim()
+  const requestMessages: any[] = [{ role: 'system', content: systemPrompt }, ...messages]
+  let answer = ''
+
+  for (let round = 0; round < 6; round++) {
+    handlers.onStatus(round ? '正在整理材料并生成回答…' : '正在思考…')
+    const stream: any = await client.chat.completions.create({
+      model: settings.llm_model,
+      messages: requestMessages,
+      tools: round < 5 ? tools : undefined,
+      stream: true,
+    } as any)
+    let content = ''
+    const toolCalls = new Map<number, { id: string; name: string; arguments: string }>()
+
+    for await (const chunk of stream) {
+      const delta = chunk.choices?.[0]?.delta
+      if (!delta) continue
+      const text = delta.content || ''
+      const reasoning = delta.reasoning_content || delta.reasoning || ''
+      if (text) {
+        content += text
+        answer += text
+        handlers.onContent(text)
+      }
+      if (reasoning) handlers.onReasoning(reasoning)
+      for (const call of delta.tool_calls || []) {
+        const index = call.index ?? 0
+        const current = toolCalls.get(index) || { id: '', name: '', arguments: '' }
+        if (call.id) current.id = call.id
+        if (call.function?.name) current.name += call.function.name
+        if (call.function?.arguments) current.arguments += call.function.arguments
+        toolCalls.set(index, current)
+      }
+    }
+
+    if (!toolCalls.size) return answer.trim()
+    const calls = [...toolCalls.values()].filter((call) => call.id && call.name)
+    requestMessages.push({
+      role: 'assistant',
+      content: content || null,
+      tool_calls: calls.map((call) => ({
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: call.arguments || '{}' },
+      })),
+    })
+    for (const call of calls) {
+      let args: any = {}
+      try { args = JSON.parse(call.arguments || '{}') } catch { /* 工具内会返回参数错误 */ }
+      const result = await executeTool(call.name, args)
+      requestMessages.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: result })
+    }
+  }
+  return answer.trim()
 }
 
 const CHUNK_CHARS = 6000

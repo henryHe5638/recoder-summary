@@ -27,6 +27,9 @@ const dragging = ref(false)   // 拖拽悬停提示
 const newGroupName = ref('')
 const error = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+const editingTimeId = ref<string | null>(null)
+const fileTimeDraft = ref('')
+const savingFileTime = ref(false)
 
 const STATUS_TEXT: Record<string, string> = {
   recording: '录制中', pending: '排队中', transcoding: '转码中', transcribing: '转写中',
@@ -133,6 +136,34 @@ async function retryRec(r: Rec, e: Event) {
   e.stopPropagation()
   await api.post(`/recordings/${r.id}/retry`)
   loadRecordings()
+}
+
+function startEditFileTime(r: Rec, e: Event) {
+  e.stopPropagation()
+  const date = new Date(r.file_time || r.created_at)
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  fileTimeDraft.value = local.toISOString().slice(0, 16)
+  editingTimeId.value = r.id
+  error.value = ''
+}
+
+async function saveFileTime(r: Rec) {
+  const fileTime = new Date(fileTimeDraft.value).getTime()
+  if (!fileTimeDraft.value || !Number.isFinite(fileTime)) {
+    error.value = '请选择有效的文件时间'
+    return
+  }
+  savingFileTime.value = true
+  error.value = ''
+  try {
+    await api.patch(`/recordings/${r.id}`, { fileTime })
+    editingTimeId.value = null
+    await loadRecordings()
+  } catch (e: any) {
+    error.value = e.message
+  } finally {
+    savingFileTime.value = false
+  }
 }
 
 const processing = computed(() => recordings.value.some((r) => !['done', 'error'].includes(r.status)))
@@ -282,7 +313,15 @@ onUnmounted(() => {
               <div v-if="r.snippet" class="rec-snippet" v-html="highlightSnippet(r.snippet)"></div>
               <div class="rec-meta">
                 <span v-if="r.match_in === 'content'" class="badge">内容命中</span>
-                <span>{{ fmtTime(r.file_time || r.created_at) }}</span>
+                <template v-if="editingTimeId === r.id">
+                  <input v-model="fileTimeDraft" type="datetime-local" @click.stop @keyup.enter="saveFileTime(r)" @keyup.esc="editingTimeId = null" />
+                  <button class="small" :disabled="savingFileTime" @click.stop="saveFileTime(r)">保存</button>
+                  <button class="ghost small" :disabled="savingFileTime" @click.stop="editingTimeId = null">取消</button>
+                </template>
+                <template v-else>
+                  <span>{{ fmtTime(r.file_time || r.created_at) }}</span>
+                  <button class="ghost small" @click="startEditFileTime(r, $event)">修改时间</button>
+                </template>
                 <span>{{ fmtSize(r.size) }}</span>
                 <span>{{ fmtDuration(r.duration) }}</span>
                 <span v-if="r.error" class="error-text">{{ r.error }}</span>

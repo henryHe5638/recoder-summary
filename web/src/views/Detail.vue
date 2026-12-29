@@ -1,9 +1,9 @@
 <!--
   详情页：播放器（流式加载）与逐字稿双向联动（点击跳转、播放高亮、自动滚动）、
-   * 说话人着色标签、Markdown 总结渲染、m4a 下载、改名/换分组、重新处理。
+   * 说话人着色标签、Markdown 总结渲染与导出、逐字稿导出、m4a 下载、改名/换分组、重新处理。
 -->
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -39,6 +39,64 @@ const attInput = ref<HTMLInputElement | null>(null)
 const attUploading = ref(false)
 const attError = ref('')
 const resummarizing = ref(false)
+
+// 附件在线预览
+type PreviewKind = 'image' | 'audio' | 'video' | 'text' | 'pdf'
+interface PreviewState { name: string; kind: PreviewKind; url: string; attachment: Attachment; text?: string; error?: string }
+const preview = ref<PreviewState | null>(null)
+const previewLoading = ref(false)
+
+const PREVIEW_EXTS: Record<string, PreviewKind> = {
+  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.gif': 'image', '.webp': 'image', '.bmp': 'image', '.svg': 'image', '.avif': 'image',
+  '.mp3': 'audio', '.wav': 'audio', '.m4a': 'audio', '.aac': 'audio', '.ogg': 'audio', '.flac': 'audio', '.opus': 'audio',
+  '.mp4': 'video', '.webm': 'video', '.mov': 'video', '.ogv': 'video',
+  '.pdf': 'pdf',
+  '.txt': 'text', '.md': 'text', '.markdown': 'text', '.csv': 'text', '.json': 'text', '.log': 'text',
+  '.xml': 'text', '.yml': 'text', '.yaml': 'text', '.ini': 'text', '.conf': 'text', '.srt': 'text', '.vtt': 'text',
+  '.html': 'text', '.css': 'text', '.js': 'text', '.ts': 'text',
+}
+
+function previewKind(filename: string): PreviewKind | null {
+  const dot = filename.lastIndexOf('.')
+  if (dot < 0) return null
+  return PREVIEW_EXTS[filename.slice(dot).toLowerCase()] || null
+}
+
+function canPreview(filename: string) { return !!previewKind(filename) }
+
+function attachmentUrl(a: Attachment, inline = false) {
+  const base = `/api/recordings/${route.params.id}/attachments/${a.id}/download?token=${encodeURIComponent(getToken() || '')}`
+  return inline ? `${base}&inline=1` : base
+}
+
+async function openPreview(a: Attachment) {
+  const kind = previewKind(a.filename)
+  if (!kind) return
+  preview.value = { name: a.filename, kind, url: attachmentUrl(a, kind !== 'text'), attachment: a }
+  if (kind !== 'text') return
+  previewLoading.value = true
+  try {
+    const resp = await fetch(attachmentUrl(a))
+    if (!resp.ok) throw new Error(`加载失败 (${resp.status})`)
+    const text = await resp.text()
+    if (preview.value) {
+      preview.value.text = text.length > 200_000 ? `${text.slice(0, 200_000)}\n\n…（内容过长，仅显示前 200KB）` : text
+    }
+  } catch (e: any) {
+    if (preview.value) preview.value.error = e.message
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function closePreview() {
+  preview.value = null
+  previewLoading.value = false
+}
+
+function onPreviewKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') closePreview()
+}
 
 async function loadAttachments() {
   const { attachments: list } = await api.get(`/recordings/${route.params.id}/attachments`)
@@ -249,14 +307,60 @@ function beforeUnload(e: BeforeUnloadEvent) {
   }
 }
 
-const summaryHtml = computed(() =>
-  rec.value?.summary ? DOMPurify.sanitize(marked.parse(rec.value.summary, { async: false })) : '',
-)
+const summaryHtml = computed(() => {
+  if (!rec.value?.summary) return ''
+  const blocks = rec.value.summary.split(/\n\s*\n/).map((block, index) =>
+    `<section data-summary-block="${index}">${marked.parse(block, { async: false })}</section>`,
+  ).join('')
+  return DOMPurify.sanitize(blocks)
+})
 
 const activeSeg = computed(() => {
   const segs = rec.value?.transcript?.segments || []
   return segs.findIndex((s) => s.start != null && s.end != null && currentTime.value >= s.start && currentTime.value < s.end)
 })
+const citedSegment = ref(-1)
+
+function seekFromCitation() {
+  const seconds = Number(route.query.seek)
+  if (route.query.source === 'transcript' && Number.isFinite(seconds) && player.value) {
+    player.value.currentTime = Math.max(0, seconds) + 0.01
+    currentTime.value = Math.max(0, seconds)
+  }
+}
+
+async function locateCitation() {
+  const source = route.query.source
+  if (!source) return
+  await nextTick()
+  if (source === 'summary') {
+    summaryOpen.value = true
+    await nextTick()
+    const block = Number(route.query.block)
+    const target = Number.isInteger(block) && block > 0
+      ? document.querySelector<HTMLElement>(`[data-summary-block="${block - 1}"]`)
+      : document.querySelector<HTMLElement>('.summary-card')
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    target?.classList.add('citation-target')
+    window.setTimeout(() => target?.classList.remove('citation-target'), 2500)
+    return
+  }
+  if (source !== 'transcript') return
+  autoScroll.value = false
+  const seconds = Number(route.query.seek)
+  const segments = rec.value?.transcript?.segments || []
+  if (Number.isFinite(seconds)) {
+    citedSegment.value = segments.reduce((found, segment, index) =>
+      segment.start != null && segment.start <= seconds ? index : found, 0)
+  }
+  seekFromCitation()
+  await nextTick()
+  const target = citedSegment.value >= 0
+    ? transcriptEl.value?.querySelector<HTMLElement>(`.seg[data-index="${citedSegment.value}"]`)
+    : document.querySelector<HTMLElement>('.transcript-card')
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  window.setTimeout(() => { citedSegment.value = -1 }, 2500)
+}
 
 async function load() {
   const { recording } = await api.get(`/recordings/${route.params.id}`)
@@ -266,6 +370,7 @@ async function load() {
   // 直连媒体接口（query 带 token），浏览器 Range 请求边下边播，不再整文件下载
   const type = recording.is_video ? 'play' : 'm4a'
   mediaUrl.value = `/api/recordings/${recording.id}/media?type=${type}&token=${encodeURIComponent(getToken() || '')}`
+  await locateCitation()
 }
 
 function onTimeUpdate(e: Event) {
@@ -341,6 +446,35 @@ function downloadM4a() {
   a.click()
 }
 
+function downloadMarkdown(kind: 'summary' | 'transcript' | 'all') {
+  const recording = rec.value!
+  const summary = recording.summary?.trim() || ''
+  const transcript = recording.transcript?.segments?.length
+    ? recording.transcript.segments.map((seg) => {
+      const time = seg.start == null ? '--:--' : fmtDuration(seg.start)
+      const speaker = seg.speaker == null ? '' : ` 说话人 ${seg.speaker + 1}`
+      return `**[${time}]${speaker}** ${seg.text}`
+    }).join('\n\n')
+    : ''
+  if (kind === 'summary' && !summary) return
+  if (kind === 'transcript' && !transcript) return
+  if (kind === 'all' && !summary && !transcript) return
+
+  const sections = kind === 'all'
+    ? [`## AI 总结\n\n${summary || '暂无总结'}`, `## 逐字稿\n\n${transcript || '暂无逐字稿'}`]
+    : [`## ${kind === 'summary' ? 'AI 总结' : '逐字稿'}\n\n${kind === 'summary' ? summary : transcript}`]
+  const label = kind === 'all' ? '总结与逐字稿' : kind === 'summary' ? '总结' : '逐字稿'
+  const content = `# ${recording.title}\n\n${sections.join('\n\n')}\n`
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${recording.title.replace(/[\\/:*?"<>|\r\n]/g, '_')}-${label}.md`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
 let pollTimer: number | undefined
 
 async function reprocess() {
@@ -358,6 +492,13 @@ async function reprocess() {
   }, 3000)
 }
 
+watch(() => route.fullPath, async () => {
+  if (rec.value?.id !== route.params.id) {
+    await load()
+    loadAttachments()
+  } else await locateCitation()
+})
+
 onMounted(async () => {
   await load()
   groups.value = (await api.get('/groups')).groups
@@ -368,12 +509,14 @@ onMounted(async () => {
     window.addEventListener('beforeunload', beforeUnload)
     startCapture()
   }
+  window.addEventListener('keydown', onPreviewKeydown)
 })
 onUnmounted(() => {
   clearInterval(pollTimer)
   clearInterval(livePollTimer)
   clearInterval(liveElapsedTimer)
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('keydown', onPreviewKeydown)
   // 组件卸载只断开本地采集连接，服务端会话保留 2 分钟可重连续录
   stopCapture()
 })
@@ -412,6 +555,7 @@ onUnmounted(() => {
           <button class="ghost small" @click="cancelCreateGroup">取消</button>
         </div>
         <button class="ghost small" title="带着本录音的上下文与 AI 讨论" @click="openChat(rec.id)">AI 讨论</button>
+        <button class="ghost small" :disabled="!rec.summary && !rec.transcript?.segments?.length" @click="downloadMarkdown('all')">导出全部 MD</button>
         <button class="ghost small" @click="downloadM4a">下载 m4a</button>
         <button class="ghost small" :disabled="reprocessing" @click="reprocess">
           {{ reprocessing ? '重新处理中…' : '重新处理' }}
@@ -439,8 +583,8 @@ onUnmounted(() => {
 
     <div class="detail-grid" :class="{ 'video-grid': mediaType === 'video' }">
       <div v-if="!isLive" class="card player-box">
-        <video v-if="mediaType === 'video'" :src="mediaUrl" controls ref="player" @timeupdate="onTimeUpdate"></video>
-        <audio v-else :src="mediaUrl" controls ref="player" @timeupdate="onTimeUpdate"></audio>
+        <video v-if="mediaType === 'video'" :src="mediaUrl" controls ref="player" @loadedmetadata="seekFromCitation" @timeupdate="onTimeUpdate"></video>
+        <audio v-else :src="mediaUrl" controls ref="player" @loadedmetadata="seekFromCitation" @timeupdate="onTimeUpdate"></audio>
       </div>
 
       <div class="card summary-card">
@@ -452,10 +596,13 @@ onUnmounted(() => {
           @click="summaryOpen = !summaryOpen"
         >
           <h3>AI 总结</h3>
-          <span class="toggle-hint">
-            {{ summaryOpen ? '收起' : '展开' }}
-            <span class="chevron">▾</span>
-          </span>
+          <div class="row" style="gap: 10px">
+            <button class="ghost small" :disabled="!rec.summary" @click.stop="downloadMarkdown('summary')">导出 MD</button>
+            <span class="toggle-hint">
+              {{ summaryOpen ? '收起' : '展开' }}
+              <span class="chevron">▾</span>
+            </span>
+          </div>
         </div>
         <template v-if="rec.summary">
           <div class="summary-wrap" :class="{ collapsed: !summaryOpen }">
@@ -480,14 +627,17 @@ onUnmounted(() => {
       <div class="card transcript-card">
         <div class="section-head">
           <h3>逐字稿</h3>
-          <label class="muted row" style="gap: 6px">
-            <input type="checkbox" v-model="autoScroll" /> 跟随播放滚动
-          </label>
+          <div class="row" style="gap: 10px">
+            <label class="muted row" style="gap: 6px">
+              <input type="checkbox" v-model="autoScroll" /> 跟随播放滚动
+            </label>
+            <button class="ghost small" :disabled="!rec.transcript?.segments?.length" @click="downloadMarkdown('transcript')">导出 MD</button>
+          </div>
         </div>
         <div class="transcript" ref="transcriptEl">
           <template v-if="rec.transcript?.segments?.length">
-            <div v-for="(seg, i) in rec.transcript.segments" :key="i" class="seg"
-                 :class="{ active: i === activeSeg, untimed: seg.start == null }" @click="seek(seg)">
+            <div v-for="(seg, i) in rec.transcript.segments" :key="i" class="seg" :data-index="i"
+                 :class="{ active: i === activeSeg, cited: i === citedSegment, 'citation-target': i === citedSegment, untimed: seg.start == null }" @click="seek(seg)">
               <span class="t">{{ seg.start == null ? '--:--' : fmtDuration(seg.start) }}</span>
               <span v-if="seg.speaker != null" class="speaker" :class="`spk-${seg.speaker % 6}`">说话人{{ seg.speaker + 1 }}</span>
               <span>{{ seg.text }}</span>
@@ -519,10 +669,16 @@ onUnmounted(() => {
         <p v-if="!attachments.length" class="muted" style="margin: 10px 0 0">
           暂无附件。可上传补充材料（文本类附件和图片可参与重新总结，图片需模型支持视觉能力、单张不超过 5MB），单个不超过 50MB。
         </p>
-        <div v-for="a in attachments" :key="a.id" class="attachment-item">
+        <div
+          v-for="a in attachments"
+          :key="a.id"
+          class="attachment-item"
+          :class="{ previewable: canPreview(a.filename) }"
+          @click="canPreview(a.filename) && openPreview(a)"
+        >
           <span class="attachment-name" :title="a.filename">📎 {{ a.filename }}</span>
           <span class="muted">{{ fmtSize(a.size) }}</span>
-          <span class="row" style="gap: 6px">
+          <span class="row" style="gap: 6px" @click.stop>
             <button class="ghost small" @click="downloadAttachment(a)">下载</button>
             <button class="danger small" @click="removeAttachment(a)">删除</button>
           </span>
@@ -530,4 +686,29 @@ onUnmounted(() => {
       </div>
     </div>
   </div>
+
+  <Teleport to="body">
+    <div v-if="preview" class="preview-mask" @click.self="closePreview">
+      <div class="preview-dialog" role="dialog" aria-modal="true">
+        <div class="preview-head">
+          <span class="preview-title" :title="preview.name">📎 {{ preview.name }}</span>
+          <div class="row" style="gap: 8px">
+            <button class="ghost small" @click="downloadAttachment(preview.attachment)">下载</button>
+            <button class="ghost small" @click="closePreview">✕</button>
+          </div>
+        </div>
+        <div class="preview-body">
+          <img v-if="preview.kind === 'image'" :src="preview.url" :alt="preview.name" />
+          <audio v-else-if="preview.kind === 'audio'" :src="preview.url" controls></audio>
+          <video v-else-if="preview.kind === 'video'" :src="preview.url" controls></video>
+          <iframe v-else-if="preview.kind === 'pdf'" :src="preview.url" :title="preview.name"></iframe>
+          <template v-else>
+            <div v-if="previewLoading" class="preview-loading"><span class="spinner"></span> 正在加载…</div>
+            <p v-else-if="preview.error" class="error-text preview-loading">{{ preview.error }}</p>
+            <pre v-else class="preview-text">{{ preview.text }}</pre>
+          </template>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>

@@ -135,9 +135,13 @@ recordingsRouter.get('/:id', (req: AuthedRequest, res: Response) => {
 recordingsRouter.patch('/:id', (req: AuthedRequest, res: Response) => {
   const rec = getOwned(req, res)
   if (!rec) return
-  const { title, groupId } = req.body || {}
+  const { title, groupId, fileTime } = req.body || {}
   if (title !== undefined) db.prepare('UPDATE recordings SET title = ? WHERE id = ?').run(String(title).slice(0, 200) || rec.title, rec.id)
   if (groupId !== undefined) db.prepare('UPDATE recordings SET group_id = ? WHERE id = ?').run(groupId || null, rec.id)
+  if (fileTime !== undefined) {
+    if (fileTime !== null && (!Number.isFinite(fileTime) || fileTime <= 0)) return res.status(400).json({ error: '文件时间格式不正确' })
+    db.prepare('UPDATE recordings SET file_time = ? WHERE id = ?').run(fileTime, rec.id)
+  }
   res.json({ ok: true })
 })
 
@@ -229,6 +233,11 @@ recordingsRouter.get('/:id/attachments/:attId/download', (req: AuthedRequest, re
   if (!rec) return
   const att = db.prepare('SELECT * FROM attachments WHERE id = ? AND recording_id = ?').get(req.params.attId, rec.id) as AttachmentRow | undefined
   if (!att || !fs.existsSync(att.path)) return res.status(404).json({ error: '附件不存在' })
+  if (req.query.inline === '1') {
+    // 供图片/音视频/PDF 在线预览：inline 而非触发下载
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(att.filename)}`)
+    return res.sendFile(path.resolve(att.path))
+  }
   res.download(att.path, att.filename)
 })
 

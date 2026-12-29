@@ -4,22 +4,27 @@
 -->
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { api, fmtTime, getToken } from './api'
 import {
   chatState, activeSession, newSession, selectSession, removeSession,
-  closeChat, setSessionRecordings, sendChatMessage,
+  closeChat, setSessionRecordings, sendChatMessage, editChatMessage,
+  regenerateChatMessage, rollbackChatMessage,
 } from './chat'
 
 interface Rec { id: string; title: string; status: string; group_id: string | null }
 interface Group { id: string; name: string }
 
+const router = useRouter()
 const recordings = ref<Rec[]>([])
 const groups = ref<Group[]>([])
 const groupFilter = ref('all') // 'all' | 'none' | 分组 id
 const keyword = ref('')
 const input = ref('')
+const editingIndex = ref(-1)
+const editDraft = ref('')
 const pickerOpen = ref(false)
 const msgList = ref<HTMLElement | null>(null)
 
@@ -90,7 +95,52 @@ function toggleRec(id: string) {
 }
 
 function renderMd(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }))
+  const withCitations = text.replace(
+    /\[\[材料(\d+):(总结|逐字稿)(?:#(\d+)|@(\d{1,2}:\d{2}(?::\d{2})?))?\]\]/g,
+    (_match, material: string, source: string, block?: string, time?: string) => {
+      const label = `材料 ${material} · ${source}${block ? ` 段落 ${block}` : ''}${time ? ` ${time}` : ''}`
+      return `<button type="button" class="chat-citation" data-material="${material}" data-source="${source === '总结' ? 'summary' : 'transcript'}" data-block="${block || ''}" data-time="${time || ''}">${label}</button>`
+    },
+  )
+  return DOMPurify.sanitize(marked.parse(withCitations, { async: false }))
+}
+
+function openCitation(event: Event) {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('.chat-citation')
+  if (!button) return
+  const recordingId = session.value?.recordingIds[Number(button.dataset.material) - 1]
+  if (!recordingId) return
+  const query: Record<string, string> = { source: button.dataset.source || 'summary' }
+  if (button.dataset.block) query.block = button.dataset.block
+  if (button.dataset.time) {
+    const parts = button.dataset.time.split(':').map(Number)
+    const seconds = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1]
+    query.seek = String(seconds)
+  }
+  closeChat()
+  router.push({ path: `/recording/${recordingId}`, query })
+}
+
+function startEdit(index: number, content: string) {
+  editingIndex.value = index
+  editDraft.value = content
+}
+
+async function saveEdit(index: number) {
+  if (!editDraft.value.trim()) return
+  editingIndex.value = -1
+  await editChatMessage(index, editDraft.value)
+}
+
+function rollback(index: number) {
+  if (index < (session.value?.messages.length || 0) - 1 && !confirm('回退会删除此消息及其后的对话，是否继续？')) return
+  const draft = rollbackChatMessage(index)
+  if (draft) input.value = draft
+}
+
+async function regenerate(index: number) {
+  if (index < (session.value?.messages.length || 0) - 1 && !confirm('重新生成会删除此回答及其后的对话，是否继续？')) return
+  await regenerateChatMessage(index)
 }
 
 async function scrollBottom() {
@@ -107,7 +157,8 @@ async function send() {
 }
 
 watch(() => session.value?.messages.length, scrollBottom)
-watch(() => chatState.sending, scrollBottom)
+watch(() => session.value?.messages.at(-1)?.content, scrollBottom)
+watch(() => chatState.status, scrollBottom)
 
 onMounted(() => reloadData())
 </script>
@@ -175,25 +226,39 @@ onMounted(() => reloadData())
       <!-- 消息区 -->
       <div ref="msgList" class="chat-msgs">
         <p v-if="!session?.messages.length" class="muted chat-empty">
-          基于所选录音的逐字稿和总结对话。例如：<br>
+          默认基于所选录音的总结对话，AI 可按需读取逐字稿。例如：<br>
           「这几段录音提到的风险点有哪些？」<br>
           「对比一下两次会议的结论差异」
         </p>
         <div v-for="(m, i) in session?.messages || []" :key="i" class="chat-msg" :class="m.role">
           <span v-if="m.role === 'assistant'" class="chat-avatar">✨</span>
           <div class="chat-bubble">
-            <div v-if="m.role === 'assistant'" class="markdown" v-html="renderMd(m.content)"></div>
+            <template v-if="m.role === 'assistant'">
+              <details v-if="m.reasoning" class="chat-reasoning" :open="chatState.sending && i === (session?.messages.length || 0) - 1 && !m.content">
+                <summary>思考过程</summary>
+                <div>{{ m.reasoning }}</div>
+              </details>
+              <div class="markdown" @click="openCitation" v-html="renderMd(m.content)"></div>
+              <span v-if="chatState.sending && i === (session?.messages.length || 0) - 1" class="streaming-cursor"></span>
+            </template>
+            <div v-else-if="editingIndex === i" class="chat-edit-box">
+              <textarea v-model="editDraft" rows="3" @keydown.esc="editingIndex = -1"></textarea>
+              <div class="chat-msg-actions">
+                <button @click="editingIndex = -1">取消</button>
+                <button :disabled="!editDraft.trim()" @click="saveEdit(i)">保存并重发</button>
+              </div>
+            </div>
             <template v-else>{{ m.content }}</template>
+            <div v-if="!chatState.sending && editingIndex !== i" class="chat-msg-actions">
+              <button v-if="m.role === 'user'" @click="startEdit(i, m.content)">编辑</button>
+              <button v-else @click="regenerate(i)">重新生成</button>
+              <button @click="rollback(i)">回退</button>
+            </div>
           </div>
         </div>
-        <div v-if="chatState.sending" class="chat-msg assistant">
-          <span class="chat-avatar">✨</span>
-          <div class="chat-bubble chat-typing">
-            <span class="typing-dot"></span>
-            <span class="typing-dot"></span>
-            <span class="typing-dot"></span>
-            <span class="typing-text">AI 正在思考…</span>
-          </div>
+        <div v-if="chatState.sending" class="chat-stream-status">
+          <span class="spinner"></span>
+          <span>{{ chatState.status || '正在生成…' }}</span>
         </div>
       </div>
       <p v-if="chatState.error" class="error-text" style="margin: 4px 12px">{{ chatState.error }}</p>

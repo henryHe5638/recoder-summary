@@ -5,6 +5,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, setToken } from '../api'
+import { syncChatSessions } from '../chat'
 
 const router = useRouter()
 const username = ref('')
@@ -18,6 +19,7 @@ async function login() {
   try {
     const data = await api.post('/auth/login', { username: username.value, password: password.value })
     setToken(data.token)
+    syncChatSessions()
     router.push('/')
   } catch (e: any) {
     error.value = e.message

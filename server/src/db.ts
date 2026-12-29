@@ -58,6 +58,15 @@ CREATE TABLE IF NOT EXISTS recordings (
 );
 CREATE INDEX IF NOT EXISTS idx_rec_user ON recordings(user_id);
 CREATE INDEX IF NOT EXISTS idx_rec_group ON recordings(group_id);
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  recording_ids TEXT NOT NULL,
+  messages TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_user_updated ON chat_sessions(user_id, updated_at DESC);
 `)
 
 // settings 表早期版本的 user_id 外键不允许 'global'（全局配置）行，重建去除外键
