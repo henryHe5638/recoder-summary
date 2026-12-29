@@ -460,11 +460,10 @@ function downloadMarkdown(kind: 'summary' | 'transcript' | 'all') {
   if (kind === 'transcript' && !transcript) return
   if (kind === 'all' && !summary && !transcript) return
 
-  const sections = kind === 'all'
-    ? [`## AI 总结\n\n${summary || '暂无总结'}`, `## 逐字稿\n\n${transcript || '暂无逐字稿'}`]
-    : [`## ${kind === 'summary' ? 'AI 总结' : '逐字稿'}\n\n${kind === 'summary' ? summary : transcript}`]
   const label = kind === 'all' ? '总结与逐字稿' : kind === 'summary' ? '总结' : '逐字稿'
-  const content = `# ${recording.title}\n\n${sections.join('\n\n')}\n`
+  const content = kind === 'all'
+    ? `# ${recording.title}\n\n---\n\n## AI 总结\n\n---\n\n${summary || '暂无总结'}\n\n---\n\n## 逐字稿\n\n---\n\n${transcript || '暂无逐字稿'}\n`
+    : `# ${recording.title}\n\n## ${kind === 'summary' ? 'AI 总结' : '逐字稿'}\n\n${kind === 'summary' ? summary : transcript}\n`
   const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }))
   const a = document.createElement('a')
   a.href = url
