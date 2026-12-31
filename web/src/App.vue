@@ -1,5 +1,6 @@
 <!--
   顶栏布局：logo、导航（录音 / 设置 / 用户管理-仅管理员）、当前用户与退出。
+  AI 对话入口为全局右下角悬浮按钮，各页面共用。
 -->
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
@@ -7,7 +8,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { api, clearToken } from './api'
 import { useTheme } from './theme'
 import { uploadState, cancelTask, retryTask, resumeWithFile, recoverable, loadConfig, UploadTask } from './uploads'
-import { openChat, closeChat, chatState, syncChatSessions } from './chat'
+import { openChat, chatState, syncChatSessions } from './chat'
 import ChatPanel from './ChatPanel.vue'
 
 const router = useRouter()
@@ -84,10 +85,6 @@ function logout() {
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg>
           录音
         </a>
-        <a class="nav-link" :class="{ active: chatState.open }" @click="chatState.open ? closeChat() : openChat()">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          AI 对话
-        </a>
         <a class="nav-link" :class="{ active: route.path === '/settings' }" @click="router.push('/settings')">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           设置
@@ -118,6 +115,18 @@ function logout() {
       </nav>
     </header>
     <RouterView />
+
+    <!-- AI 对话悬浮入口（全局，各页面共用） -->
+    <button
+      v-if="route.path !== '/login' && username && !chatState.open"
+      class="chat-fab"
+      title="AI 对话"
+      aria-label="打开 AI 对话"
+      @click="openChat()"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>AI 对话</span>
+    </button>
 
     <!-- 全局上传面板：切页不中断，显示在每个页面右下角 -->
     <div v-if="uploadState.tasks.length || recoverable.length" class="upload-panel">

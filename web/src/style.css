@@ -1022,11 +1022,38 @@ table.data td.actions { text-align: right; white-space: nowrap; }
   pointer-events: none;
 }
 
+/* AI 对话悬浮按钮（全局右下角） */
+.chat-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 89;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px 0 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  box-shadow: 0 10px 28px rgba(79, 70, 229, 0.42), 0 2px 6px rgba(15, 23, 42, 0.18);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+.chat-fab svg { width: 20px; height: 20px; flex-shrink: 0; }
+.chat-fab:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(79, 70, 229, 0.5), 0 2px 6px rgba(15, 23, 42, 0.2);
+}
+.chat-fab:active:not(:disabled) { transform: translateY(0); }
+
 /* 逐文件上传进度面板 */
 .upload-panel {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 88px;
   z-index: 90;
   width: min(340px, calc(100vw - 24px));
   max-height: 45vh;
@@ -1079,7 +1106,8 @@ table.data td.actions { text-align: right; white-space: nowrap; }
 .attachment-item .muted { white-space: nowrap; }
 
 @media (max-width: 640px) {
-  .upload-panel { left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 35vh; }
+  .upload-panel { left: 12px; right: 12px; bottom: 78px; width: auto; max-height: 35vh; }
+  .chat-fab { right: 16px; bottom: 16px; height: 46px; padding: 0 16px 0 13px; }
   .attachment-item { flex-wrap: wrap; row-gap: 8px; }
   .attachment-name { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
   .attachment-item .row { margin-left: auto; }
