@@ -26,10 +26,30 @@ const keyword = ref('')
 const dragging = ref(false)   // 拖拽悬停提示
 const newGroupName = ref('')
 const error = ref('')
+const username = ref('')
+const usage = ref<{ count: number; bytes: number } | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const editingTimeId = ref<string | null>(null)
 const fileTimeDraft = ref('')
 const savingFileTime = ref(false)
+
+const todayLabel = computed(() =>
+  new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date()),
+)
+const greeting = computed(() => {
+  const h = new Date().getHours()
+  if (h < 6) return '夜深了'
+  if (h < 12) return '上午好'
+  if (h < 14) return '中午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+})
+const stats = computed(() => ({
+  total: recordings.value.length,
+  done: recordings.value.filter((r) => r.status === 'done').length,
+  processing: recordings.value.filter((r) => !['done', 'error'].includes(r.status)).length,
+  failed: recordings.value.filter((r) => r.status === 'error').length,
+}))
 
 const STATUS_TEXT: Record<string, string> = {
   recording: '录制中', pending: '排队中', transcoding: '转码中', transcribing: '转写中',
@@ -67,7 +87,13 @@ async function loadRecordings() {
   recordings.value = (await api.get(`/recordings?${params}`)).recordings
 }
 
-async function refresh() { await Promise.all([loadGroups(), loadRecordings()]) }
+async function loadUsage() {
+  try {
+    usage.value = (await api.get('/settings/usage')).usage
+  } catch { /* 统计信息获取失败不影响列表 */ }
+}
+
+async function refresh() { await Promise.all([loadGroups(), loadRecordings(), loadUsage()]) }
 
 function setActiveGroup(id: string) {
   activeGroup.value = id
@@ -130,6 +156,7 @@ async function removeRec(r: Rec, e: Event) {
   if (!confirm(`删除「${r.title}」？相关文件将一并删除。`)) return
   await api.del(`/recordings/${r.id}`)
   loadRecordings()
+  loadUsage()
 }
 
 async function retryRec(r: Rec, e: Event) {
@@ -217,6 +244,7 @@ function onScroll() {
 
 onMounted(async () => {
   setOnUploadDone(() => refresh())  // 上传完成自动刷新列表
+  api.get('/auth/me').then(({ user }) => { username.value = user.username }).catch(() => {})
   await refresh()
   const savedScroll = Number(sessionStorage.getItem(SCROLL_KEY) || 0)
   if (savedScroll > 0) {
@@ -239,6 +267,61 @@ onUnmounted(() => {
 <template>
   <div class="page" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
     <div v-if="dragging" class="drop-mask">松开即上传（按当前分组归类）</div>
+
+    <section class="hero">
+      <div class="hero-main">
+        <p class="hero-date">{{ todayLabel }}</p>
+        <h1 class="hero-title">{{ greeting }}<template v-if="username">，{{ username }}</template></h1>
+        <p class="hero-sub">
+          <template v-if="usage">共 {{ usage.count }} 条录音，占用 {{ fmtSize(usage.bytes) }}</template>
+          <template v-else>上传音视频，自动转写并生成 AI 总结</template>
+        </p>
+      </div>
+      <div class="hero-actions">
+        <button class="hero-btn solid" @click="fileInput?.click()">＋ 上传音视频</button>
+        <button class="hero-btn outline" title="网页实时录制：逐字稿实时生成，每 5 分钟刷新总结" @click="startLiveRec">● 网页录制</button>
+      </div>
+    </section>
+
+    <section class="stat-cards">
+      <div class="stat-card">
+        <span class="stat-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg>
+        </span>
+        <div class="stat-body">
+          <span class="stat-label">录音总数</span>
+          <strong class="stat-num">{{ stats.total }}</strong>
+        </div>
+      </div>
+      <div class="stat-card">
+        <span class="stat-ico ok">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+        </span>
+        <div class="stat-body">
+          <span class="stat-label">已完成</span>
+          <strong class="stat-num">{{ stats.done }}</strong>
+        </div>
+      </div>
+      <div class="stat-card">
+        <span class="stat-ico warn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+        </span>
+        <div class="stat-body">
+          <span class="stat-label">处理中</span>
+          <strong class="stat-num">{{ stats.processing }}</strong>
+        </div>
+      </div>
+      <div class="stat-card">
+        <span class="stat-ico err">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+        </span>
+        <div class="stat-body">
+          <span class="stat-label">失败</span>
+          <strong class="stat-num">{{ stats.failed }}</strong>
+        </div>
+      </div>
+    </section>
+
     <div class="home">
       <aside class="sidebar card">
         <div class="sidebar-head">
@@ -272,11 +355,9 @@ onUnmounted(() => {
       <div class="main">
         <div class="toolbar">
           <input ref="fileInput" type="file" multiple accept="video/*,audio/*,.m4a,.mp3,.wav,.flac,.aac,.ogg" style="display: none" @change="pickFiles" />
-          <button @click="fileInput?.click()">＋ 上传音视频</button>
-          <button class="ghost" title="网页实时录制：逐字稿实时生成，每 5 分钟刷新总结" @click="startLiveRec">● 录制</button>
+          <input v-model="keyword" class="search" placeholder="模糊搜索（标题/逐字稿/总结）" />
           <div class="toolbar-spacer"></div>
           <div class="toolbar-filters">
-            <input v-model="keyword" class="search" placeholder="模糊搜索（标题/逐字稿/总结）" />
             <select v-model="sort" @change="changeSort">
               <option value="time">按文件时间</option>
               <option value="name">按名称</option>
@@ -293,6 +374,10 @@ onUnmounted(() => {
         <p v-if="error" class="error-text">{{ error }}</p>
 
         <div class="card rec-card">
+          <div class="list-head">
+            <h2>录音列表</h2>
+            <span class="muted">{{ recordings.length }} 条</span>
+          </div>
           <div v-if="!recordings.length" class="empty">
             <div class="empty-icon">📁</div>
             <p>暂无录音</p>

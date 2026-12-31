@@ -2,7 +2,7 @@
   顶栏布局：logo、导航（录音 / 设置 / 用户管理-仅管理员）、当前用户与退出。
 -->
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { api, clearToken } from './api'
 import { useTheme } from './theme'
@@ -14,6 +14,7 @@ const router = useRouter()
 const route = useRoute()
 const username = ref('')
 const role = ref('')
+const initial = computed(() => (username.value || '?').slice(0, 1).toUpperCase())
 
 const { theme, toggle: toggleTheme } = useTheme()
 
@@ -72,24 +73,48 @@ function logout() {
   <div class="layout">
     <header v-if="route.path !== '/login'" class="topbar">
       <a class="logo" @click="router.push('/')">
-        <img class="logo-mark" src="/favicon.svg" alt="" width="36" height="36" />
-        <span class="logo-text">录音转写总结</span>
+        <img class="logo-mark" src="/favicon.svg" alt="" width="40" height="40" />
+        <span class="logo-text">
+          <span class="logo-title">录音转写总结</span>
+          <span class="logo-sub">录音转写，智能总结</span>
+        </span>
       </a>
       <nav v-if="username" class="nav">
-        <a class="nav-link" :class="{ active: route.path === '/' }" @click="router.push('/')">录音</a>
-        <a class="nav-link" :class="{ active: chatState.open }" @click="chatState.open ? closeChat() : openChat()">AI 对话</a>
-        <a class="nav-link" :class="{ active: route.path === '/settings' }" @click="router.push('/settings')">设置</a>
-        <a v-if="role === 'admin'" class="nav-link" :class="{ active: route.path === '/admin' }" @click="router.push('/admin')">用户管理</a>
-        <span class="user">{{ username }}</span>
-        <button
-          class="icon-btn"
-          :title="theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'"
-          :aria-label="theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'"
-          @click="toggleTheme"
-        >
-          {{ theme === 'dark' ? '☀️' : '🌙' }}
-        </button>
-        <a class="nav-link" @click="logout">退出</a>
+        <a class="nav-link" :class="{ active: route.path === '/' }" @click="router.push('/')">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg>
+          录音
+        </a>
+        <a class="nav-link" :class="{ active: chatState.open }" @click="chatState.open ? closeChat() : openChat()">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          AI 对话
+        </a>
+        <a class="nav-link" :class="{ active: route.path === '/settings' }" @click="router.push('/settings')">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          设置
+        </a>
+        <a v-if="role === 'admin'" class="nav-link" :class="{ active: route.path === '/admin' }" @click="router.push('/admin')">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          用户管理
+        </a>
+        <div class="nav-right">
+          <button
+            class="icon-btn"
+            :title="theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'"
+            :aria-label="theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'"
+            @click="toggleTheme"
+          >
+            <svg v-if="theme === 'dark'" class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <svg v-else class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+          <div class="user-chip">
+            <span class="avatar">{{ initial }}</span>
+            <span class="user-meta">
+              <span class="user-name">{{ username }}</span>
+              <span class="user-role">{{ role === 'admin' ? '管理员' : '用户' }}</span>
+            </span>
+          </div>
+          <button class="ghost small logout-btn" @click="logout">退出登录</button>
+        </div>
       </nav>
     </header>
     <RouterView />
