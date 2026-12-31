@@ -110,7 +110,16 @@ async function changePassword() {
 
       <div class="card" v-if="usage">
         <h2 class="card-title">我的磁盘占用</h2>
-        <p class="muted" style="margin: 0">{{ usage.count }} 条录音，共 {{ fmtSize(usage.bytes) }}</p>
+        <div class="stat-grid">
+          <div class="stat">
+            <span class="stat-label">录音条数</span>
+            <strong class="stat-value">{{ usage.count }}</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">占用空间</span>
+            <strong class="stat-value">{{ fmtSize(usage.bytes) }}</strong>
+          </div>
+        </div>
       </div>
 
       <div class="card" v-if="role === 'admin'">

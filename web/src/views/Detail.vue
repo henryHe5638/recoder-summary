@@ -679,7 +679,7 @@ onUnmounted(() => {
           <span class="muted">{{ fmtSize(a.size) }}</span>
           <span class="row" style="gap: 6px" @click.stop>
             <button class="ghost small" @click="downloadAttachment(a)">下载</button>
-            <button class="danger small" @click="removeAttachment(a)">删除</button>
+            <button class="danger-ghost small" @click="removeAttachment(a)">删除</button>
           </span>
         </div>
       </div>

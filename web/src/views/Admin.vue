@@ -16,6 +16,11 @@ interface RecRow {
   status: string; created_at: number; owner: string
 }
 
+const STATUS_TEXT: Record<string, string> = {
+  recording: '录制中', pending: '排队中', transcoding: '转码中', transcribing: '转写中',
+  summarizing: '总结中', done: '完成', error: '失败',
+}
+
 const users = ref<UserRow[]>([])
 const recordings = ref<RecRow[]>([])
 const newUser = ref({ username: '', password: '', role: 'user' })
@@ -109,12 +114,12 @@ onMounted(load)
             <tbody>
               <tr v-for="u in users" :key="u.id">
                 <td>{{ u.username }}</td>
-                <td>{{ u.role === 'admin' ? '管理员' : '用户' }}</td>
+                <td><span class="badge" :class="{ ok: u.role === 'admin' }">{{ u.role === 'admin' ? '管理员' : '用户' }}</span></td>
                 <td class="muted">{{ u.usage ? `${u.usage.count} 条 / ${fmtSize(u.usage.bytes)}` : '-' }}</td>
                 <td class="muted">{{ fmtTime(u.created_at) }}</td>
                 <td class="actions">
                   <button class="ghost small" @click="resetPassword(u)">重置密码</button>
-                  <button class="danger small" style="margin-left: 8px" @click="removeUser(u)">删除</button>
+                  <button class="danger-ghost small" style="margin-left: 8px" @click="removeUser(u)">删除</button>
                 </td>
               </tr>
             </tbody>
@@ -166,8 +171,8 @@ onMounted(load)
                 <td class="muted">{{ fmtTime(r.file_time || r.created_at) }}</td>
                 <td class="muted">{{ fmtSize(r.size) }}</td>
                 <td class="muted">{{ fmtDuration(r.duration) }}</td>
-                <td class="muted">{{ r.status }}</td>
-                <td class="actions"><button class="danger small" @click="removeRec(r)">删除</button></td>
+                <td><span class="badge" :class="{ ok: r.status === 'done', err: r.status === 'error' }">{{ STATUS_TEXT[r.status] || r.status }}</span></td>
+                <td class="actions"><button class="danger-ghost small" @click="removeRec(r)">删除</button></td>
               </tr>
               <tr v-if="!recordings.length">
                 <td colspan="7" class="empty-cell">暂无录音</td>

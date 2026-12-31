@@ -72,7 +72,7 @@ function logout() {
   <div class="layout">
     <header v-if="route.path !== '/login'" class="topbar">
       <a class="logo" @click="router.push('/')">
-        <span class="logo-mark">🎙</span>
+        <img class="logo-mark" src="/favicon.svg" alt="" width="36" height="36" />
         <span class="logo-text">录音转写总结</span>
       </a>
       <nav v-if="username" class="nav">

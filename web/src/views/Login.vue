@@ -32,7 +32,7 @@ async function login() {
 <template>
   <div class="login-page">
     <div class="card login-box">
-      <div class="login-brand">🎙</div>
+      <img class="login-brand" src="/favicon.svg" alt="" width="58" height="58" />
       <h1>登录</h1>
       <p class="login-sub">录音转写总结</p>
       <input v-model="username" placeholder="用户名" autocomplete="username" @keyup.enter="login" />

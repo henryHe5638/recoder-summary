@@ -338,7 +338,7 @@ onUnmounted(() => {
                 {{ STATUS_TEXT[r.status] || r.status }}<template v-if="!['done','error'].includes(r.status)"> {{ r.progress }}%</template>
               </span>
               <button v-if="r.status === 'error'" class="ghost small" @click="retryRec(r, $event)">重试</button>
-              <button class="danger small" @click="removeRec(r, $event)">删除</button>
+              <button class="danger-ghost small" @click="removeRec(r, $event)">删除</button>
             </div>
           </div>
         </div>
