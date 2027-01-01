@@ -234,6 +234,7 @@ input:focus, select:focus, textarea:focus {
 .logo-sub { font-size: 11px; font-weight: 400; color: var(--text-muted); }
 
 .nav { display: flex; flex: 1; min-width: 0; align-items: center; gap: 4px; }
+.nav-links { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .nav-link {
   display: inline-flex;
   align-items: center;
@@ -913,30 +914,48 @@ table.data td.actions { text-align: right; white-space: nowrap; }
   .home { flex-direction: column; align-items: stretch; }
   .main { width: 100%; }
   .sidebar { width: 100%; position: static; }
-  .group-list { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  .group-item { flex: 0 1 auto; max-width: 100%; }
-  .group-name { white-space: normal; overflow-wrap: anywhere; }
+  .sidebar-head { padding: 10px 14px; }
+  .group-list {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .group-list::-webkit-scrollbar { display: none; }
+  .group-item { flex: 0 0 auto; max-width: 200px; padding: 6px 10px; }
+  .group-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .group-count { flex-shrink: 0; }
   .group-del { opacity: 1; }
-  .group-add { max-width: 340px; }
+  .group-add { max-width: none; padding: 8px 12px 10px; }
 }
 
 @media (max-width: 640px) {
   :root { --card-pad: 16px; }
-  .topbar { min-height: 56px; padding: 0 14px; gap: 10px; flex-wrap: wrap; }
-  .logo { gap: 8px; }
+  .topbar { min-height: 0; padding: 8px 14px; gap: 6px 10px; flex-wrap: wrap; }
+  .logo { order: 1; gap: 8px; }
   .logo-mark { width: 32px; height: 32px; border-radius: 9px; }
   .logo-title { font-size: 15px; }
   .logo-sub { display: none; }
-  .nav { flex-wrap: wrap; gap: 2px; }
-  .nav-link { height: 32px; padding: 0 9px; font-size: 13px; }
+  .nav { display: contents; }
+  .nav-links {
+    order: 3;
+    flex: 1 0 100%;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nav-links::-webkit-scrollbar { display: none; }
+  .nav-right { order: 2; margin-left: auto; gap: 8px; }
+  .nav-link { height: 32px; padding: 0 10px; font-size: 13px; flex-shrink: 0; }
   .nav-ico { width: 15px; height: 15px; }
   .user-meta { display: none; }
   .avatar { width: 32px; height: 32px; font-size: 13px; }
-  .nav-right { gap: 6px; }
-  .logout-btn { padding: 5px 9px; }
+  .logout-btn { padding: 5px 10px; }
 
-  .page, .page.narrow, .page.wide { width: 100%; margin: 16px auto; padding: 0 14px; }
+  .page, .page.narrow, .page.wide { width: 100%; margin: 16px auto; padding: 0 14px 84px; }
   .hero { padding: 20px; border-radius: 14px; }
   .hero-title { font-size: 23px; }
   .hero-actions { width: 100%; }
@@ -951,13 +970,14 @@ table.data td.actions { text-align: right; white-space: nowrap; }
   /* 避免 iOS 聚焦输入框时自动缩放导致页面被裁切 */
   input, select, textarea { font-size: 16px; }
 
-  .toolbar-filters { width: 100%; flex-wrap: wrap; }
+  .toolbar-filters { width: 100%; flex-wrap: nowrap; }
+  .toolbar-filters select { flex: 1 1 0; min-width: 0; }
   .toolbar .search { flex: 1 1 100%; width: 100%; }
   .toolbar-spacer { display: none; }
   .toolbar > button { flex: 1; }
 
   .rec-item { flex-wrap: wrap; row-gap: 10px; }
-  .rec-main { flex-basis: calc(100% - 52px); }
+  .rec-main { flex: 1 1 calc(100% - 54px); min-width: 0; }
   .rec-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
   .badge.tag { max-width: 96px; }
   .rec-title {
@@ -1106,8 +1126,18 @@ table.data td.actions { text-align: right; white-space: nowrap; }
 .attachment-item .muted { white-space: nowrap; }
 
 @media (max-width: 640px) {
-  .upload-panel { left: 12px; right: 12px; bottom: 78px; width: auto; max-height: 35vh; }
-  .chat-fab { right: 16px; bottom: 16px; height: 46px; padding: 0 16px 0 13px; }
+  .upload-panel { left: 12px; right: 12px; bottom: 80px; width: auto; max-height: 35vh; }
+  .chat-fab {
+    right: 16px;
+    bottom: 16px;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .chat-fab span { display: none; }
+  .chat-fab svg { width: 22px; height: 22px; }
   .attachment-item { flex-wrap: wrap; row-gap: 8px; }
   .attachment-name { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
   .attachment-item .row { margin-left: auto; }

@@ -81,6 +81,7 @@ function logout() {
         </span>
       </a>
       <nav v-if="username" class="nav">
+        <div class="nav-links">
         <a class="nav-link" :class="{ active: route.path === '/' }" @click="router.push('/')">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg>
           录音
@@ -93,6 +94,7 @@ function logout() {
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           用户管理
         </a>
+        </div>
         <div class="nav-right">
           <button
             class="icon-btn"
