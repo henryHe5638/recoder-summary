@@ -16,6 +16,9 @@ const route = useRoute()
 const username = ref('')
 const role = ref('')
 const initial = computed(() => (username.value || '?').slice(0, 1).toUpperCase())
+const detailRecId = computed(() =>
+  route.path.startsWith('/recording/') && route.params.id ? String(route.params.id) : '',
+)
 
 const { theme, toggle: toggleTheme } = useTheme()
 
@@ -124,7 +127,7 @@ function logout() {
       class="chat-fab"
       title="AI 对话"
       aria-label="打开 AI 对话"
-      @click="openChat()"
+      @click="detailRecId ? openChat(detailRecId) : openChat()"
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <span>AI 对话</span>
